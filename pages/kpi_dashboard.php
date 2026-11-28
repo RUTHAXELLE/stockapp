@@ -487,7 +487,7 @@ function kpi_commandes(string $du, string $au, string $sf): array {
     return db_fetch_one(
         "SELECT COUNT(*)                                                            AS total,
                 COUNT(CASE WHEN statut IN ('livre','recu') THEN 1 END)              AS servies,
-                COUNT(CASE WHEN statut IN ('en_attente','en_attente_livraison','en_cours_livraison') THEN 1 END) AS en_cours,
+                COUNT(CASE WHEN statut IN ('en_attente','en_attente_livraison','prete_enlevement','en_cours_livraison','livree_site') THEN 1 END) AS en_cours,
                 COALESCE(AVG(CASE WHEN livraison_at IS NOT NULL
                              THEN TIMESTAMPDIFF(SECOND, created_at, livraison_at)/86400 END),0) AS delai
            FROM commandes
