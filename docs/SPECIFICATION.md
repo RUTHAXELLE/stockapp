@@ -1451,8 +1451,11 @@ fournisseur), `commande_origine_id` (commande d'origine), `motif_inter_site`,
   champ dédié, recherche d'une ligne, ou rafale de touches hors champ
   terminée par Entrée ; frappe d'une douchette QWERTY sur poste AZERTY
   retraduite, « Ã© » réparé. Appareil photo : `BarcodeDetector` si le
-  navigateur le propose, sinon jsQR (jsdelivr, chargé à la demande) ;
-  HTTPS requis. Bobine non proposée : action `scan_bobine` (lecture seule)
+  navigateur le propose, sinon jsQR (jsdelivr, chargé à la demande), lu
+  dans la zone du cadre en pleine résolution ; texte repris des octets
+  bruts (UTF-8, sinon Latin-1 : jsQR rendait vide une étiquette en
+  Latin-1) ; HTTPS requis ; caméra coupée quand la page passe en
+  arrière-plan. Bobine non proposée : action `scan_bobine` (lecture seule)
   pour en donner la raison. L'enregistrement reste `assigner_bobines`.
 - **Réservation** : `cmdbob_reservee()` exclut la bobine du point journalier
   (sauf si elle était déjà dans le point rouvert), de l'affectation manuelle

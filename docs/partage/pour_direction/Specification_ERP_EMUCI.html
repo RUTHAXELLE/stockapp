@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spécification fonctionnelle et technique — ERP EMUCI</title>
-<meta name="description" content="Spécification fonctionnelle et technique de l'ERP EMUCI, arrêté au commit d5435f9">
+<meta name="description" content="Spécification fonctionnelle et technique de l'ERP EMUCI, arrêté au commit 894e38b">
 <meta name="author" content="GAYE Emmanuel">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
 <style>
+
 
 
 
@@ -257,6 +258,14 @@ h1.partie{font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;
   color:var(--accent-ink);margin:2.6rem 0 .4rem;padding-bottom:.35rem;
   border-bottom:2px solid var(--accent)}
 figure .mermaid{background:transparent}
+
+h1.partie{font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--accent-ink);margin:2.6rem 0 .4rem;padding-bottom:.35rem;
+  border-bottom:2px solid var(--accent)}
+figure .mermaid{background:transparent}
+.contact{margin:.6rem 0 0;font-size:.85rem;color:var(--muted,#4d5876)}
+.contact b{color:inherit;font-weight:700}
+.contact a{color:inherit;text-decoration:none;border-bottom:1px dotted currentColor}
 
 h1.partie{font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;
   color:var(--accent-ink);margin:2.6rem 0 .4rem;padding-bottom:.35rem;
@@ -2596,8 +2605,11 @@ fournisseur), <code>commande_origine_id</code> (commande d'origine), <code>motif
   champ dédié, recherche d'une ligne, ou rafale de touches hors champ
   terminée par Entrée ; frappe d'une douchette QWERTY sur poste AZERTY
   retraduite, « Ã© » réparé. Appareil photo : <code>BarcodeDetector</code> si le
-  navigateur le propose, sinon jsQR (jsdelivr, chargé à la demande) ;
-  HTTPS requis. Bobine non proposée : action <code>scan_bobine</code> (lecture seule)
+  navigateur le propose, sinon jsQR (jsdelivr, chargé à la demande), lu
+  dans la zone du cadre en pleine résolution ; texte repris des octets
+  bruts (UTF-8, sinon Latin-1 : jsQR rendait vide une étiquette en
+  Latin-1) ; HTTPS requis ; caméra coupée quand la page passe en
+  arrière-plan. Bobine non proposée : action <code>scan_bobine</code> (lecture seule)
   pour en donner la raison. L'enregistrement reste <code>assigner_bobines</code>.</li>
 <li><strong>Réservation</strong> : <code>cmdbob_reservee()</code> exclut la bobine du point journalier
   (sauf si elle était déjà dans le point rouvert), de l'affectation manuelle
@@ -3642,7 +3654,7 @@ l'interface au même titre que les cinquante-deux autres (7.1).</p>
 <div class="impr-pied" style="margin-top:10mm;padding-top:4mm;border-top:1px solid #c3ccdf;
      font-size:9pt;color:#4d5876">
   Spécification fonctionnelle et technique — ERP EMUCI — document interne. État du logiciel au commit
-  <code>d5435f9</code>. Toute évolution fonctionnelle rend une section caduque :
+  <code>894e38b</code>. Toute évolution fonctionnelle rend une section caduque :
   vérifiez la version avant de vous y fier.<br>
   Auteur : GAYE Emmanuel — gayerodrigue@gmail.com — <span style="white-space:nowrap">+225 01 03 55 96 52</span>
 </div>

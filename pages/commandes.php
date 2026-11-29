@@ -4309,6 +4309,15 @@ const SCAN_AZERTY = {'&':'1','é':'2','"':'3',"'":'4','(':'5','-':'6','è':'7','
   'a':'q','q':'a','z':'w','w':'z','A':'Q','Q':'A','Z':'W','W':'Z','m':';','M':':',',':'m','?':'M',';':',','.':'<',':':'.','/':'>','!':'/','§':'?','°':'_',
   '1':'!','2':'@','3':'#','4':'$','5':'%','6':'^','7':'&','8':'*','9':'(','0':')'};
 function scanAzerty(s){ return [...s].map(c => SCAN_AZERTY[c] ?? c).join(''); }
+// Texte d'un QR lu par jsQR : jsQR ne décode que l'UTF-8 et rend un texte
+// vide pour une étiquette en Latin-1 (« é » sur un octet). On repart des
+// octets bruts : UTF-8 s'il est valide, sinon Windows-1252 / Latin-1.
+function scanTexteQR(r){
+  const o = r.binaryData && r.binaryData.length ? Uint8Array.from(r.binaryData) : null;
+  if (!o) return r.data || null;
+  try { return new TextDecoder('utf-8', {fatal: true}).decode(o); }
+  catch(e) { try { return new TextDecoder('windows-1252').decode(o); } catch(e2) { return r.data || null; } }
+}
 function scanLire(s){
   const f = s.split(';').map(x => x.trim());
   if (f.length >= 3) return {numero: f[2], format: f[1] || '', serie: f[4] || '', films: parseInt(f[6]) || null, qr: true};
@@ -4411,7 +4420,7 @@ async function scanCamera(){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanMessage('erreur', "Cet appareil ou ce navigateur ne donne pas accès à l'appareil photo. Utilisez la douchette ou saisissez le numéro."); return; }
   cam.hidden = false; msg.textContent = "Ouverture de l'appareil photo…";
   try {
-    scanFlux = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}}, audio: false});
+    scanFlux = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
   } catch(e) {
     cam.hidden = true; scanFlux = null;
     scanMessage('erreur', e && e.name === 'NotAllowedError'
@@ -4430,22 +4439,34 @@ async function scanCamera(){
     let jsqr;
     try { jsqr = await scanJsQR(); } catch(e) { scanStop(); scanMessage('erreur', 'Lecteur de QR code indisponible (pas de connexion ?). Utilisez la douchette ou saisissez le numéro.'); return; }
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', {willReadFrequently: true});
+    let tour = 0;
+    // Une lecture sur deux : la zone du cadre de visée en pleine résolution
+    // (plus de pixels par module : étiquette petite, webcam modeste) ;
+    // l'autre : l'image entière, réduite.
     lire = async () => {
       const w = video.videoWidth, h = video.videoHeight; if (!w) return null;
-      const k = Math.min(1, 800 / Math.max(w, h)); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
-      cx.drawImage(video, 0, 0, cv.width, cv.height);
-      const r = jsqr(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, {inversionAttempts: 'dontInvert'});
-      return r ? r.data : null;
+      const zone = (tour++ % 2) === 0;
+      const sx = zone ? Math.round(w * .15) : 0, sy = zone ? Math.round(h * .08) : 0;
+      const sw = zone ? Math.round(w * .7) : w, sh = zone ? Math.round(h * .84) : h;
+      const k = Math.min(1, (zone ? 1100 : 800) / Math.max(sw, sh));
+      cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+      cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+      const r = jsqr(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, {inversionAttempts: 'attemptBoth'});
+      return r ? scanTexteQR(r) : null;
     };
   }
-  let occupe = false;
+  let occupe = false, depuis = performance.now();
   scanBoucle = setInterval(async () => {
     if (occupe || !scanFlux) return; occupe = true;
     try {
       const v = await lire();
+      // Rien de lu depuis un moment : conseil de cadrage.
+      if (v) depuis = performance.now();
+      else if (performance.now() - depuis > 5000) msg.textContent = "Rapprochez l'étiquette : le QR doit remplir le cadre, sans reflet.";
       // Le même code reste devant l'objectif : une seule lecture toutes les 2,5 s.
       if (v && (v !== scanDernier.v || performance.now() - scanDernier.t > 2500)) {
         scanDernier = {v, t: performance.now()};
+        msg.textContent = 'QR lu. Placez le suivant dans le cadre.';
         await scanTraiter(v);
       }
     } catch(e){}
