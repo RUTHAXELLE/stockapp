@@ -150,10 +150,34 @@ function cflux_repartition_defaut(int $cmd_id): void {
                 count($libs) . " ligne(s) à préparer à l'entrepôt : " . implode(', ', $libs) . '.', (int)$u['id'], '/pages/commandes.php');
 }
 
+/**
+ * Condition SQL « une ligne de la commande (alias $c) est servie par ce
+ * dépôt ». Les rouleaux d'une commande au dépôt partent toujours de
+ * l'entrepôt, même sans depot_source_id (commande validée avant la
+ * migration, sans répartition) : sinon le magasinier ne la voyait pas et
+ * personne d'autre ne pouvait la préparer.
+ * Renvoie [sql, paramètres].
+ */
+function cflux_sql_concerne_entrepot(string $c, int $site_id): array {
+    $sql = "EXISTS (SELECT 1 FROM commande_lignes x WHERE x.commande_id=$c.id AND (x.depot_source_id=?";
+    if ($site_id && $site_id === cmdbob_entrepot_id())
+        $sql .= " OR (x.type_article IN " . CMDBOB_TYPES_SQL . (cis_actif() ? " AND $c.site_source_id IS NULL" : "") . ")";
+    return [$sql . "))", [$site_id]];
+}
+
 /** La commande concerne-t-elle l'entrepôt (une ligne y est servie) ? */
 function cflux_concerne_entrepot(int $cmd_id, int $site_id): bool {
     if (!$site_id) return false;
-    return (bool)db_fetch_value("SELECT COUNT(*) FROM commande_lignes WHERE commande_id=? AND depot_source_id=?", [$cmd_id, $site_id]);
+    [$w, $p] = cflux_sql_concerne_entrepot('c', $site_id);
+    return (bool)db_fetch_value("SELECT COUNT(*) FROM commandes c WHERE c.id=? AND $w", array_merge([$cmd_id], $p));
+}
+
+/** Prévient le livreur qu'une commande ne lui est plus confiée. */
+function cflux_prevenir_livreur_retire(array $cmd, string $raison): void {
+    if (empty($cmd['livreur_id'])) return;
+    notif_create('info', "🚫 Commande {$cmd['numero_commande']} : ne la récupérez pas",
+        "Elle ne vous est plus confiée ($raison). Le gestionnaire de stock vous préviendra quand elle sera de nouveau prête.",
+        (int)$cmd['livreur_id'], '/pages/commandes.php');
 }
 
 /**
@@ -206,13 +230,19 @@ function cflux_enlever(array $cmd, array $user): string {
         $depots[$dep] = true;
     }
 
+    $entrepot = cmdbob_entrepot_id();
     foreach (cmdbob_par_ligne($cmd_id) as $_bobs) {
         foreach ($_bobs as $_b) {
+            // Choisie il y a peut-être plusieurs jours : encore là où on l'a prise ?
             if ($src && !db_fetch_value(
                     "SELECT 1 FROM op_bobines b WHERE b.id=? AND b.site_id=? AND b.statut IN ('en_stock','en_cours')
                        AND NOT EXISTS (SELECT 1 FROM op_films_utilises fu JOIN op_points_journaliers p ON p.id = fu.point_id
                                        WHERE fu.bobine_id = b.id AND p.statut <> 'valide')", [$_b['id'], $src]))
                 throw new Exception("Bobine {$_b['numero']} : plus disponible chez $src_nom (déplacée, ou saisie dans un point pas encore validé). Faites refaire le choix.");
+            if (!$src && !db_fetch_value(
+                    "SELECT 1 FROM op_bobines b WHERE b.id=? AND b.statut='en_stock' AND (b.site_id IS NULL OR b.site_id=?)",
+                    [$_b['id'], $entrepot]))
+                throw new Exception("Bobine {$_b['numero']} : plus en stock à l'entrepôt (déplacée ou sortie depuis le choix). Faites refaire le choix.");
             $st = (int)db_fetch_value("SELECT stock_systeme FROM op_bobines WHERE id=?", [$_b['id']]);
             db_query("INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,created_by) VALUES (?,?,?,?,?,?,?)",
                 [$_b['id'], 'transfert', 0, $st, $st,

@@ -563,14 +563,17 @@ site. Le site demandeur commande normalement et ne choisit rien.
    quantité de chacun, puis crée toutes les sorties d'un coup. La ligne peut
    être **partagée** (par exemple 600 rivets du dépôt, 300 chez un site et
    100 chez un autre). Le total des sites ne peut pas dépasser la quantité
-   de la ligne : l'écran l'affiche et le serveur le refuse. Chaque site reçoit une **commande liée**, numérotée à part ; la
+   de la ligne : l'écran l'affiche et le serveur le refuse. Hors bobines et
+   vignettes, un site ne peut pas recevoir plus que son stock. Chaque site reçoit une **commande liée**, numérotée à part ; la
    ligne d'origine est diminuée d'autant. Les bobines, vignettes, rivets,
    PMMA et articles du catalogue peuvent partir ainsi, pas les équipements.
    Une ligne dont les bobines sont déjà choisies doit d'abord être refaite.
 3. **Le site fournisseur accepte ou refuse** (boutons Accepter / Refuser,
    motif obligatoire pour un refus). Un refus rend la quantité à la commande
    d'origine ; si celle-ci est déjà expédiée, une commande de **reprise**
-   part du dépôt.
+   part du dépôt. Si la commande d'origine est annulée, ses sorties diverses
+   pas encore enlevées sont annulées avec elle et les sites sont prévenus ;
+   une sortie déjà en route empêche l'annulation.
 4. **Une fois acceptée**, son coordinateur (ou le GSB) choisit les bobines à
    céder, en stock ou entamées, hors bobines d'un point pas encore validé. Il
    peut céder moins que demandé, ou tout ce qu'il faut pour couvrir la

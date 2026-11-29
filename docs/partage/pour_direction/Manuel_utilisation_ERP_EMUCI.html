@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manuel d&#x27;utilisation — ERP EMUCI</title>
-<meta name="description" content="Manuel d&#x27;utilisation de l'ERP EMUCI, arrêté au commit c3d6594">
+<meta name="description" content="Manuel d&#x27;utilisation de l'ERP EMUCI, arrêté au commit 903b788">
 <meta name="author" content="GAYE Emmanuel">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
 <style>
+
 
 
 
@@ -249,6 +250,14 @@ h1.partie{font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;
   color:var(--accent-ink);margin:2.6rem 0 .4rem;padding-bottom:.35rem;
   border-bottom:2px solid var(--accent)}
 figure .mermaid{background:transparent}
+
+h1.partie{font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--accent-ink);margin:2.6rem 0 .4rem;padding-bottom:.35rem;
+  border-bottom:2px solid var(--accent)}
+figure .mermaid{background:transparent}
+.contact{margin:.6rem 0 0;font-size:.85rem;color:var(--muted,#4d5876)}
+.contact b{color:inherit;font-weight:700}
+.contact a{color:inherit;text-decoration:none;border-bottom:1px dotted currentColor}
 
 h1.partie{font-size:1.05rem;letter-spacing:.08em;text-transform:uppercase;
   color:var(--accent-ink);margin:2.6rem 0 .4rem;padding-bottom:.35rem;
@@ -1022,14 +1031,17 @@ site. Le site demandeur commande normalement et ne choisit rien.</p>
    quantité de chacun, puis crée toutes les sorties d'un coup. La ligne peut
    être <strong>partagée</strong> (par exemple 600 rivets du dépôt, 300 chez un site et
    100 chez un autre). Le total des sites ne peut pas dépasser la quantité
-   de la ligne : l'écran l'affiche et le serveur le refuse. Chaque site reçoit une <strong>commande liée</strong>, numérotée à part ; la
+   de la ligne : l'écran l'affiche et le serveur le refuse. Hors bobines et
+   vignettes, un site ne peut pas recevoir plus que son stock. Chaque site reçoit une <strong>commande liée</strong>, numérotée à part ; la
    ligne d'origine est diminuée d'autant. Les bobines, vignettes, rivets,
    PMMA et articles du catalogue peuvent partir ainsi, pas les équipements.
    Une ligne dont les bobines sont déjà choisies doit d'abord être refaite.</li>
 <li><strong>Le site fournisseur accepte ou refuse</strong> (boutons Accepter / Refuser,
    motif obligatoire pour un refus). Un refus rend la quantité à la commande
    d'origine ; si celle-ci est déjà expédiée, une commande de <strong>reprise</strong>
-   part du dépôt.</li>
+   part du dépôt. Si la commande d'origine est annulée, ses sorties diverses
+   pas encore enlevées sont annulées avec elle et les sites sont prévenus ;
+   une sortie déjà en route empêche l'annulation.</li>
 <li><strong>Une fois acceptée</strong>, son coordinateur (ou le GSB) choisit les bobines à
    céder, en stock ou entamées, hors bobines d'un point pas encore validé. Il
    peut céder moins que demandé, ou tout ce qu'il faut pour couvrir la
@@ -2505,7 +2517,7 @@ ne dit pas sur quelle version il porte ne vaut rien.</p>
 <div class="impr-pied" style="margin-top:10mm;padding-top:4mm;border-top:1px solid #c3ccdf;
      font-size:9pt;color:#4d5876">
   Manuel d&#x27;utilisation — ERP EMUCI — document interne. État du logiciel au commit
-  <code>c3d6594</code>. Toute évolution fonctionnelle rend une section caduque :
+  <code>903b788</code>. Toute évolution fonctionnelle rend une section caduque :
   vérifiez la version avant de vous y fier.<br>
   Auteur : GAYE Emmanuel — gayerodrigue@gmail.com — <span style="white-space:nowrap">+225 01 03 55 96 52</span>
 </div>

@@ -1354,15 +1354,21 @@ la commande n'est pas expédiée.
 - **Livreur** : `affecter_livreur` (fonction Magasin) ; `recuperer` (livreur
   désigné) exécute `cflux_enlever()` — débit de chaque dépôt (stock central
   seulement pour un dépôt), bobines tracées, bon de distribution, statut
-  `en_cours_livraison` ; `livrer` exige la photo du BL signé (archivée dans
-  `fichiers_archives`, type `bl`) et passe `livree_site`.
+  `en_cours_livraison` ; chaque bobine choisie est revérifiée (encore en
+  stock à l'entrepôt, ou disponible chez le site source). `livrer` exige la
+  photo du BL signé (archivée dans `fichiers_archives`, type `bl`) et passe
+  `livree_site`. Un livreur retiré (`rouvrir_preparation`, refus d'une
+  sortie diverse liée) est prévenu (`cflux_prevenir_livreur_retire()`).
 - **Réception** : depuis `livree_site` (ou `en_cours_livraison` pour une
   commande expédiée sans livreur, ancien circuit) ; le BL PDF n'est exigé
   que sans photo du livreur.
 - **Visibilité** : le livreur voit les commandes qu'on lui confie, le
-  magasinier celles dont une ligne part de son entrepôt (`cmd_visible()`).
-  Sans la migration, l'ancien circuit (expédition en une fois par le
-  gestionnaire, `emettre_livraison`) reste en place.
+  magasinier celles dont une ligne part de son entrepôt (`cmd_visible()`,
+  `cflux_sql_concerne_entrepot()` : les rouleaux d'une commande au dépôt
+  comptent pour l'entrepôt même sans répartition, cas des commandes validées
+  avant la migration). Sans la migration, l'ancien circuit (expédition en
+  une fois par le gestionnaire, `emettre_livraison`) reste en place ; avec
+  elle, `emettre_livraison` est refusée.
 
 **Expédition (ancien circuit).** Chaque ligne article, PMMA ou rivets a son dépôt de sortie
 (`commande_lignes.depot_source_id`, entrepôt ou magasin), débité à
@@ -1402,7 +1408,8 @@ fournisseur), `commande_origine_id` (commande d'origine), `motif_inter_site`,
 - **Création** (fonction Magasin, action `sortie_diverse`) : ligne validée,
   répartition `[{site_source_id, quantite}]` entre un ou plusieurs sites en
   une transaction — sites distincts, au moins 1 chacun, total au plus égal à
-  la quantité restante de la ligne, types cédables (`bobine`,
+  la quantité restante de la ligne, hors rouleaux au plus le stock du site
+  (`cis_stock_site()`), types cédables (`bobine`,
   `vignette`, `rivet`, `pmma`, `article` hors équipements,
   `cis_controle_ligne()`), pas de bobines déjà choisies sur la ligne. Une
   commande liée par site fournisseur tant qu'elle n'est pas acceptée (une
@@ -1410,14 +1417,20 @@ fournisseur), `commande_origine_id` (commande d'origine), `motif_inter_site`,
   La ligne d'origine est diminuée ; une ligne de rouleaux est convertie en
   films (`cis_ligne_en_films()`). Si plus rien ne reste à expédier, la
   commande d'origine passe `livre` (« Entièrement servie par sorties
-  diverses »). `sd_sites` donne au magasin le stock de chaque site.
+  diverses ») ; sinon `cflux_verifier_prete()` (une ligne vidée peut rendre
+  la commande prête). `sd_sites` donne au magasin le stock de chaque site.
 - **Acceptation** (coordinateur du site fournisseur, ou administrateur) :
   `accepter_sortie` renseigne `accepte_at` ; sans elle, ni choix des bobines
   (`cmd_peut_choisir_bob()`), ni enlèvement. `refuser_sortie` (motif) passe
   la commande liée `rejete` et rend la quantité à la ligne d'origine
   (`cis_qte_vers_origine()`) ; une commande d'origine fermée rouvre, une
   commande déjà expédiée reçoit une commande de **reprise** au dépôt
-  (`commande_origine_id` renseigné, `site_source_id` NULL).
+  (`commande_origine_id` renseigné, `site_source_id` NULL) ; une commande
+  d'origine annulée ou rejetée ne reprend rien.
+- **Annulation de l'origine** (GSB, action `annuler`) : les commandes liées
+  pas encore enlevées (`en_attente_livraison`, `prete_enlevement`) sont
+  annulées avec elle, réservations libérées, site source et livreur
+  prévenus ; une commande liée déjà en route bloque l'annulation.
 - **Choix des bobines** : coordinateur du site source ou GSB, parmi
   `cis_bobines_cessibles()` — `en_stock` ou `en_cours`, films restants > 0,
   libres (`cmdbob_sql_libre()`), absentes de tout point non validé. Films

@@ -277,27 +277,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                      '/pages/commandes.php']);
             }
             if ($flux_ok) cflux_repartition_defaut($cmd_id);
+            // (Une sortie diverse naît validée : elle ne passe jamais ici.)
             $gests = array_map(fn($id) => ['id' => $id], users_fonction(FONCTION_MAGASIN));
-            $_src  = (int)($cmd['site_source_id'] ?? 0);
-            $_src_nom = $_src ? (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$_src]) ?? '') : '';
             $_bob_a_choisir = cmdbob_actif() && cmdbob_lignes_a_choisir($cmd_id) > 0;
             foreach ($gests as $g) {
                 db_query("INSERT INTO notifications (user_id,type,titre,message,lien) VALUES (?,?,?,?,?)",
-                    [$g['id'],'info',"📦 Commande {$cmd['numero_commande']} " . ($_src ? "à enlever chez $_src_nom" : "à préparer"),
-                     $_src
-                       ? "Commande inter-site validée : envoyez un chauffeur chez $_src_nom"
-                         . ($_bob_a_choisir ? " une fois les bobines choisies par le site." : ".")
-                       : "Commande validée — prête pour préparation et expédition."
-                         . ($_bob_a_choisir ? " Bobines à choisir (par vous ou le GSB)." : ""),
+                    [$g['id'],'info',"📦 Commande {$cmd['numero_commande']} à préparer",
+                     ($flux_ok ? "Commande validée : répartissez et préparez les lignes." : "Commande validée — prête pour préparation et expédition.")
+                       . ($_bob_a_choisir ? " Bobines à choisir (par vous ou le GSB)." : ""),
                      '/pages/commandes.php']);
-            }
-            // Inter-site : le site fournisseur prépare (et choisit les bobines).
-            if ($_src) {
-                $_dest_nom = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$cmd['site_id']]) ?? '';
-                foreach (cis_coordinateurs($_src) as $_uid)
-                    notif_create('info', "📦 Commande {$cmd['numero_commande']} : à préparer pour $_dest_nom",
-                        "Votre site fournit cette commande inter-site." . ($_bob_a_choisir ? " Choisissez les bobines à céder." : "")
-                        . " Le chauffeur du gestionnaire de stock viendra l'enlever.", $_uid, '/pages/commandes.php');
             }
             if (cmdbob_lignes_a_choisir($cmd_id) > 0) {
                 foreach (db_fetch_all(
@@ -638,6 +626,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             foreach ($parts as $src => $qte) {
                 if (!cis_est_source_valide($src, (int)$cmd['site_id'])) throw new Exception('Site fournisseur invalide.');
                 $src_nom = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? '';
+                // Hors rouleaux (cession partielle admise, motif à la préparation),
+                // pas plus que le stock du site : sinon l'enlèvement échouerait.
+                if (!cmdbob_est_rouleau($l['type_article']) && ($st = cis_stock_site($l, $src)) < $qte)
+                    throw new Exception("$src_nom n'a que $st {$l['unite']} de « {$l['libelle']} » : $qte demandé(s).");
                 // Une commande liée par site fournisseur, tant qu'elle n'est pas acceptée.
                 $enf = db_fetch_one("SELECT * FROM commandes WHERE commande_origine_id=? AND site_source_id=?
                                      AND statut='en_attente_livraison' AND accepte_at IS NULL ORDER BY id DESC LIMIT 1",
@@ -683,6 +675,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             if ($reste === 0)
                 db_query("UPDATE commandes SET statut='livre', notes_livraison=? WHERE id=?",
                     ["Entièrement servie par sorties diverses", (int)$cmd['id']]);
+            // Ligne vidée, les autres déjà préparées : la commande est prête.
+            elseif ($flux_ok) cflux_verifier_prete((int)$cmd['id']);
             db_commit();
         } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
         json_response(true, (count($creees) > 1 ? 'Sorties diverses créées : ' : 'Sortie diverse créée : ') . implode(', ', $creees)
@@ -723,6 +717,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             // La quantité revient à la commande d'origine si elle n'est pas
             // encore expédiée ; sinon une commande de reprise part du dépôt.
             $orig = db_fetch_one("SELECT * FROM commandes WHERE id=? FOR UPDATE", [(int)$cmd['commande_origine_id']]);
+            // Commande d'origine annulée ou rejetée : rien ne revient, pas de reprise.
+            $orig_close = $orig && in_array($orig['statut'], ['annule', 'rejete'], true);
+            if ($orig_close) $orig = null;
             $reprise_num = null; $reprise_id = null;
             foreach (db_fetch_all("SELECT * FROM commande_lignes WHERE commande_id=?", [$cmd_id]) as $le) {
                 $lo = $le['ligne_origine_id'] ? db_fetch_one("SELECT * FROM commande_lignes WHERE id=?", [(int)$le['ligne_origine_id']]) : null;
@@ -737,8 +734,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 }
                 // Prête mais pas encore récupérée : elle redevient à préparer.
                 if ($orig['statut'] === 'prete_enlevement') {
-                    db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL WHERE id=?", [(int)$orig['id']]);
+                    db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL, livreur_affecte_at=NULL WHERE id=?", [(int)$orig['id']]);
+                    cflux_prevenir_livreur_retire($orig, "une sortie diverse a été refusée, la commande est à repréparer");
                     $orig['statut'] = 'en_attente_livraison';
+                    $orig['livreur_id'] = null;
                 }
                 if ($orig['statut'] === 'en_attente_livraison') {
                     db_query("UPDATE commande_lignes SET quantite = quantite + ?" . ($flux_ok ? ", prepare_at=NULL, prepare_par=NULL" : "") . " WHERE id=?", [$q, (int)$lo['id']]);
@@ -761,7 +760,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             foreach ($gests as $_uid)
                 notif_create('info', "❌ Sortie diverse {$cmd['numero_commande']} refusée",
                     "$src_nom refuse : $motif. " . ($reprise_num ? "La quantité est reprise par la commande $reprise_num, à expédier du dépôt."
-                                                                 : "La quantité revient à la commande {$orig['numero_commande']}."),
+                                                   : ($orig ? "La quantité revient à la commande {$orig['numero_commande']}."
+                                                            : "La commande d'origine est annulée : rien n'est repris.")),
                     (int)$_uid, '/pages/commandes.php');
             audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, "Sortie diverse refusée par $src_nom : $motif"
                 . ($reprise_num ? " — reprise $reprise_num" : ''));
@@ -773,6 +773,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     // ── 3. Émettre livraison (gestionnaire stock prépare + expédie)
     if ($action === 'emettre_livraison') {
         if (!$is_gestionnaire) json_response(false,'Accès refusé — Gestionnaire Stock requis.');
+        // Nouveau circuit en place : la commande part par la préparation puis
+        // le livreur, jamais d'un bloc (ancienne page restée ouverte, appel direct).
+        if ($flux_ok) json_response(false, 'L\'expédition passe désormais par la préparation puis le livreur : rechargez la page.');
         $cmd_id          = (int)($_POST['cmd_id']            ?? 0);
         $notes_liv       = trim($_POST['notes_livraison']    ?? '');
         $lignes_raw      = $_POST['lignes']                  ?? '[]';
@@ -1110,8 +1113,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
         db_begin();
         try {
+            $_avant = db_fetch_one("SELECT * FROM commandes WHERE id=? FOR UPDATE", [$cmd_id]);
             $maj = db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL, livreur_affecte_at=NULL WHERE id=? AND statut='prete_enlevement'", [$cmd_id]);
             if ($maj->rowCount() !== 1) throw new Exception('Commande introuvable, ou déjà récupérée par le livreur.');
+            cflux_prevenir_livreur_retire($_avant, 'sa préparation a été rouverte');
             db_query("UPDATE commande_lignes SET prepare_at=NULL, prepare_par=NULL WHERE commande_id=?", [$cmd_id]);
             audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, 'Préparation rouverte');
             db_commit();
@@ -1322,13 +1327,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             if ($motif === '') json_response(false, "Le motif de l'annulation est obligatoire.");
             db_begin();
             try {
+                // Sorties diverses liées (et reprises) : annulées avec elle tant
+                // qu'elles n'ont pas quitté le site ; déjà en route, on n'annule pas.
+                $_liees = $cis_ok ? db_fetch_all(
+                    "SELECT * FROM commandes WHERE commande_origine_id=? AND statut NOT IN ('annule','rejete','recu','livre') FOR UPDATE", [$cmd_id]) : [];
+                foreach ($_liees as $_e)
+                    if (!in_array($_e['statut'], ['en_attente', 'en_attente_livraison', 'prete_enlevement'], true))
+                        throw new Exception("La commande liée {$_e['numero_commande']} est déjà en route : cette commande ne peut plus être annulée.");
+                foreach ($_liees as $_e) {
+                    db_query("DELETE FROM commande_ligne_bobines WHERE commande_id=? AND statut='assigne'", [(int)$_e['id']]);
+                    db_query("UPDATE commandes SET statut='annule', motif_rejet_global=? WHERE id=?",
+                        ["Commande d'origine {$cmd_prepa['numero_commande']} annulée : $motif", (int)$_e['id']]);
+                    if (!empty($_e['site_source_id']))
+                        foreach (cis_coordinateurs((int)$_e['site_source_id']) as $_uid)
+                            notif_create('info', "Sortie diverse {$_e['numero_commande']} annulée",
+                                "La commande d'origine {$cmd_prepa['numero_commande']} est annulée : ne préparez rien. Motif : $motif", $_uid, '/pages/commandes.php');
+                    if ($flux_ok) cflux_prevenir_livreur_retire($_e, "la commande d'origine est annulée");
+                    audit_log($user['id'], 'UPDATE', 'commandes', (int)$_e['id'], "Annulée avec la commande d'origine {$cmd_prepa['numero_commande']}");
+                }
                 db_query("DELETE FROM commande_ligne_bobines WHERE commande_id=? AND statut='assigne'", [$cmd_id]);
                 db_query("UPDATE commandes SET statut='annule' WHERE id=? AND statut='en_attente_livraison'", [$cmd_id]);
                 if ($cmd_prepa['created_by'])
                     db_query("INSERT INTO notifications (user_id,type,titre,message,lien) VALUES (?,?,?,?,?)",
                         [$cmd_prepa['created_by'], 'info', "Commande {$cmd_prepa['numero_commande']} annulée",
                          "Annulée par le gestionnaire de stock bobines : $motif", '/pages/commandes.php']);
-                audit_log($user['id'],'UPDATE','commandes',$cmd_id,"Commande annulée en préparation (bobines non choisies) — motif : $motif");
+                audit_log($user['id'],'UPDATE','commandes',$cmd_id,"Commande annulée en préparation (bobines non choisies) — motif : $motif"
+                    . ($_liees ? ' — ' . count($_liees) . ' commande(s) liée(s) annulée(s)' : ''));
                 db_commit();
             } catch (Exception $e) { db_rollback(); json_response(false, 'Erreur : ' . $e->getMessage()); }
             json_response(true, 'Commande annulée. Le demandeur est prévenu.');
@@ -1719,8 +1743,8 @@ $f_statut = trim($_GET['statut'] ?? '');
 $where = ['1=1']; $params = [];
 if ($flux_ok && $is_livreur) { $where[] = 'c.livreur_id=?'; $params[] = (int)$user['id']; }
 elseif ($flux_ok && $is_magasinier) {
-    $where[] = 'EXISTS (SELECT 1 FROM commande_lignes x WHERE x.commande_id=c.id AND x.depot_source_id=?)';
-    $params[] = (int)($user['site_id'] ?? 0);
+    [$_w, $_p] = cflux_sql_concerne_entrepot('c', (int)($user['site_id'] ?? 0));
+    $where[] = $_w; array_push($params, ...$_p);
 }
 elseif ($site_force && $cis_ok) { $where[] = '(c.site_id=? OR c.site_source_id=?)'; $params[] = $site_force; $params[] = $site_force; }
 elseif ($site_force) { $where[] = 'c.site_id=?'; $params[] = $site_force; }
