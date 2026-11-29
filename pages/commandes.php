@@ -1177,6 +1177,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 throw new Exception('Seul le livreur désigné récupère cette commande.');
             $msg = cflux_enlever($cmd, $user);
             db_commit();
+        } catch (CfluxEnlevementBloque $e) {
+            // Le livreur ne peut rien y faire : le gestionnaire est prévenu.
+            db_rollback();
+            cflux_prevenir_blocage($cmd, $user, $e->getMessage());
+            json_response(false, $e->getMessage() . ' Le gestionnaire de stock est prévenu : attendez son retour avant de repartir.');
         } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
         json_response(true, $msg);
     }

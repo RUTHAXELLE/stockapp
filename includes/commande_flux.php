@@ -27,6 +27,33 @@ const CFLUX_ROLE_ENTREPOT = 'magasinier_entrepot';
 const CFLUX_ROLE_LIVREUR  = 'livreur';
 const CFLUX_NOTE_SERVIE   = 'Entièrement servie par sorties diverses';
 
+/**
+ * Enlèvement refusé pour une raison que seul le gestionnaire (ou le site
+ * fournisseur) peut régler : stock du dépôt insuffisant, bobine déplacée.
+ * Le livreur ne peut rien y faire : cf. cflux_prevenir_blocage().
+ */
+class CfluxEnlevementBloque extends Exception {}
+
+/**
+ * Prévient le gestionnaire de stock (et, pour une sortie diverse, le site
+ * fournisseur) qu'un livreur n'a pas pu récupérer une commande. Une seule
+ * notification par personne et par commande toutes les 30 min : un livreur
+ * qui réessaie ne les inonde pas. Hors transaction (appelée après rollback).
+ */
+function cflux_prevenir_blocage(array $cmd, array $livreur, string $raison): void {
+    $nom = trim(($livreur['prenom'] ?? '') . ' ' . ($livreur['nom'] ?? '')) ?: 'Le livreur';
+    $titre = "⚠️ Commande {$cmd['numero_commande']} : enlèvement bloqué";
+    $dest = array_map('intval', users_fonction(FONCTION_MAGASIN));
+    if (!empty($cmd['site_source_id'])) $dest = array_merge($dest, cis_coordinateurs((int)$cmd['site_source_id']));
+    $depuis = date('Y-m-d H:i:s', time() - 1800);
+    foreach (array_unique($dest) as $uid) {
+        if (db_fetch_value("SELECT COUNT(*) FROM notifications WHERE user_id=? AND titre=? AND created_at >= ?", [$uid, $titre, $depuis])) continue;
+        notif_create('info', $titre,
+            "$nom n'a pas pu récupérer la commande : $raison Complétez le stock, refaites le choix des bobines ou rouvrez la préparation.",
+            $uid, '/pages/commandes.php');
+    }
+}
+
 function cflux_actif(): bool {
     static $a = null;
     return $a ??= db_colonne_existe('commande_lignes', 'prepare_at') && db_colonne_existe('commandes', 'livreur_id');
@@ -228,7 +255,7 @@ function cflux_enlever(array $cmd, array $user): string {
         $besoin = rcp_unites($l, $q);
         $dep_nom = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$dep]) ?? '';
         if ($dispo !== null && $dispo < $besoin)
-            throw new Exception("Stock insuffisant pour « {$l['libelle']} » à $dep_nom : $dispo disponible(s), $besoin requis.");
+            throw new CfluxEnlevementBloque("Stock insuffisant pour « {$l['libelle']} » à $dep_nom : $dispo disponible(s), $besoin requis.");
         // Stock central (articles) : seulement pour un dépôt, pas pour un site.
         rcp_mouvement($l, $dep, -$q, cis_est_depot($dep));
         $depots[$dep] = true;
@@ -242,11 +269,11 @@ function cflux_enlever(array $cmd, array $user): string {
                     "SELECT 1 FROM op_bobines b WHERE b.id=? AND b.site_id=? AND b.statut IN ('en_stock','en_cours')
                        AND NOT EXISTS (SELECT 1 FROM op_films_utilises fu JOIN op_points_journaliers p ON p.id = fu.point_id
                                        WHERE fu.bobine_id = b.id AND p.statut <> 'valide')", [$_b['id'], $src]))
-                throw new Exception("Bobine {$_b['numero']} : plus disponible chez $src_nom (déplacée, ou saisie dans un point pas encore validé). Faites refaire le choix.");
+                throw new CfluxEnlevementBloque("Bobine {$_b['numero']} : plus disponible chez $src_nom (déplacée, ou saisie dans un point pas encore validé). Faites refaire le choix.");
             if (!$src && !db_fetch_value(
                     "SELECT 1 FROM op_bobines b WHERE b.id=? AND b.statut='en_stock' AND (b.site_id IS NULL OR b.site_id=?)",
                     [$_b['id'], $entrepot]))
-                throw new Exception("Bobine {$_b['numero']} : plus en stock à l'entrepôt (déplacée ou sortie depuis le choix). Faites refaire le choix.");
+                throw new CfluxEnlevementBloque("Bobine {$_b['numero']} : plus en stock à l'entrepôt (déplacée ou sortie depuis le choix). Faites refaire le choix.");
             $st = (int)db_fetch_value("SELECT stock_systeme FROM op_bobines WHERE id=?", [$_b['id']]);
             db_query("INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,created_by) VALUES (?,?,?,?,?,?,?)",
                 [$_b['id'], 'transfert', 0, $st, $st,
