@@ -4450,6 +4450,15 @@ document.addEventListener('keydown', e => {
 document.addEventListener('keyup', e => {
   if (e.key === ' ' && scanBuf.length > 1 && performance.now() - scanBufT <= 120) e.preventDefault();
 });
+// Poste à souris : après un clic dans la fenêtre des bobines (case, bouton),
+// le curseur revient dans le champ de scan. La douchette n'écrit ainsi jamais
+// sur une case, même le premier caractère d'un code (préfixe « espace »).
+document.addEventListener('click', e => {
+  const m = document.getElementById('modalBobines'), champ = document.getElementById('scanSaisie'), bar = document.getElementById('scanBobines');
+  if (!m || !champ || !bar || bar.hidden || m.style.display !== 'flex' || !m.contains(e.target)) return;
+  if (!matchMedia('(pointer:fine)').matches || e.target.closest('input[type=search], input[type=text], textarea, select')) return;
+  setTimeout(() => champ.focus({preventScroll: true}), 0);
+});
 // Appareil photo : lecteur intégré du navigateur (Android, Chrome) ou, à
 // défaut (iPhone), bibliothèque jsQR chargée à la première utilisation.
 function scanJsQR(){

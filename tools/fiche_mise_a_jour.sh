@@ -145,7 +145,7 @@ if ! git diff --quiet "$A" "$C" -- docs/deploiement/php-stockapp.ini 2>/dev/null
     echo 'cd /var/www/stockapp && for d in fpm cli; do sudo cp docs/deploiement/php-stockapp.ini /etc/php/8.3/$d/conf.d/90-stockapp.ini; done && sudo systemctl reload php8.3-fpm'
     echo '```'
     echo
-    echo "Contrôle : \`php -r 'echo ini_get(\"session.gc_maxlifetime\");'\` doit afficher \`32400\`."
+    echo "Contrôle (PHP-FPM, qui sert le site, pas PHP en ligne de commande) : \`sudo php-fpm8.3 -i | grep session.gc_maxlifetime\` doit afficher \`32400\`, et \`systemctl is-active php8.3-fpm\` doit répondre \`active\`."
 fi
 echo
 echo "## 4. Vérifications"
