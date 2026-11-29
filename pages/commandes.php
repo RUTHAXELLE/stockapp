@@ -446,6 +446,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                                  'dispo' => $dispo, 'choisies' => $choisies]);
     }
 
+    // ── Scan d'une bobine (QR code) : où elle est et pourquoi elle n'est pas
+    // proposée. Lecture seule ; le choix reste contrôlé par assigner_bobines.
+    if ($action === 'scan_bobine') {
+        if (!$peut_choisir_bob && !$is_coord && !$is_magasinier) json_response(false, 'Accès refusé.');
+        $num = trim((string)($_POST['numero'] ?? ''));
+        if ($num === '') json_response(false, 'Numéro de bobine illisible.');
+        $b = db_fetch_one("SELECT b.id, b.numero, b.type_code, b.statut, b.site_id, b.stock_systeme, b.films_restants, s.nom AS site_nom, s.type AS site_type
+                           FROM op_bobines b LEFT JOIN sites s ON s.id = b.site_id WHERE UPPER(b.numero) = UPPER(?)", [$num]);
+        if (!$b) json_response(false, "Bobine $num inconnue dans l'ERP.");
+        $res = cmdbob_actif() ? db_fetch_one(
+            "SELECT c.numero_commande FROM commande_ligne_bobines clb JOIN commandes c ON c.id = clb.commande_id
+             WHERE clb.bobine_id = ? AND clb.statut = 'assigne' ORDER BY clb.id DESC LIMIT 1", [(int)$b['id']]) : null;
+        json_response(true, '', [
+            'numero'       => $b['numero'],
+            'type_code'    => $b['type_code'],
+            'statut'       => $b['statut'],
+            'lieu'         => $b['site_nom'] ?? 'Entrepôt (sans site)',
+            'a_entrepot'   => !$b['site_id'] || (int)$b['site_id'] === cmdbob_entrepot_id(),
+            'films'        => (int)$b['stock_systeme'],
+            'reservee_pour'=> $res['numero_commande'] ?? null,
+        ]);
+    }
+
     if ($action === 'assigner_bobines') {
         if (!$peut_choisir_bob && !$is_coord && !$is_magasinier) json_response(false, 'Accès refusé — GSB ou gestionnaire de stock requis.');
         if (!cmdbob_actif()) json_response(false, "Migration commande_ligne_bobines non jouée sur cette base.");
@@ -2599,6 +2622,37 @@ include __DIR__ . '/../templates/header.php';
 [data-theme="dark"] .liv-point{border-color:#A5B4FC;color:#A5B4FC}
 [data-theme="dark"] .liv-etape.arrivee .liv-point{border-color:#FDBA74;color:#FDBA74}
 [data-theme="dark"] .liv-tel{color:#A5B4FC}
+/* ── Scan des bobines (douchette ou appareil photo) ───────────────── */
+.scan-bar{margin-bottom:14px}
+.scan-bar[hidden]{display:none}
+.scan-ligne{display:flex;gap:8px;align-items:stretch}
+.scan-champ{position:relative;flex:1;min-width:0}
+.scan-champ i{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:19px;color:var(--primary-d);pointer-events:none}
+.scan-champ input{padding-left:40px;min-height:46px;border-radius:10px;font-size:14px}
+.scan-cam-btn{flex:none;min-height:46px}
+.scan-cam{position:relative;margin-top:10px;border-radius:12px;overflow:hidden;background:#0B1020;aspect-ratio:4/3;max-height:300px;display:grid;place-items:center}
+.scan-cam[hidden]{display:none}
+.scan-cam video{width:100%;height:100%;object-fit:cover}
+.scan-viseur{position:absolute;inset:18% 22%;border:2.5px solid rgba(255,255,255,.9);border-radius:14px;box-shadow:0 0 0 999px rgba(11,16,32,.35);pointer-events:none}
+.scan-cam-msg{position:absolute;left:10px;right:10px;bottom:10px;text-align:center;font-size:12.5px;font-weight:600;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+.scan-cam-stop{position:absolute;top:8px;right:8px;min-height:40px;padding:6px 12px;font-size:12.5px;background:rgba(255,255,255,.92);color:#1E2B4A}
+.scan-retour{display:grid;gap:6px;margin-top:8px}
+.scan-msg{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border-radius:10px;font-size:13px;line-height:1.35;border:1.5px solid transparent}
+.scan-msg i{flex:none;font-size:18px;margin-top:-1px}
+.scan-msg strong{font-family:monospace;font-size:13px}
+.scan-msg.ok{background:#ECFDF5;border-color:#A7F3D0;color:#065F46}
+.scan-msg.info{background:var(--primary-l);border-color:#C7D2FE;color:var(--primary-d)}
+.scan-msg.alerte{background:#FFFBEB;border-color:#FDE68A;color:#8A5A00}
+.scan-msg.erreur{background:#FEF2F2;border-color:#FECACA;color:#991B1B}
+.scan-msg.ancien{opacity:.6}
+@keyframes scanFlash{from{background:#BBF7D0}to{background:#fff}}
+.bob-item.scan-ok{animation:scanFlash 1.6s cubic-bezier(.25,1,.5,1)}
+@media (prefers-reduced-motion:reduce){.bob-item.scan-ok{animation:none;background:#DCFCE7}}
+@media (max-width:520px){.scan-cam-btn span{display:none}}
+[data-theme="dark"] .scan-msg.ok{background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.35);color:#6EE7B7}
+[data-theme="dark"] .scan-msg.info{background:rgba(124,146,255,.14);border-color:rgba(124,146,255,.35);color:#C7D2FE}
+[data-theme="dark"] .scan-msg.alerte{background:rgba(251,191,36,.12);border-color:rgba(251,191,36,.35);color:#FCD34D}
+[data-theme="dark"] .scan-msg.erreur{background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.35);color:#FCA5A5}
 </style>
 
 <?php
@@ -3148,10 +3202,30 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
   <div style="background:white;border-radius:18px;padding:26px;width:680px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.25);margin:auto">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:17px;font-weight:800;color:var(--navy)" id="titleBobines">Choisir les bobines</h3>
-      <button onclick="fermer('Bobines')" style="background:none;border:none;font-size:22px;cursor:pointer" aria-label="Fermer"><i class="ph ph-x" aria-hidden="true"></i></button>
+      <button onclick="fermerBobines(false)" style="background:none;border:none;font-size:22px;cursor:pointer" aria-label="Fermer"><i class="ph ph-x" aria-hidden="true"></i></button>
     </div>
     <div id="introBobines" style="background:#EFF6FF;border:1px solid #BFDBFE;padding:10px 12px;border-radius:8px;margin-bottom:14px;font-size:13px;color:#1E3A8A">
       Choisissez les bobines à expédier parmi celles en stock à l'entrepôt : la somme de leurs quantités système doit égaler la quantité demandée. Une bobine qui démarre à 497, 498 ou 499 films compte pour une bobine de 500. Elles restent à l'entrepôt, réservées pour cette commande, et passent au site, en stock, à sa réception.
+    </div>
+    <!-- Scan du QR des bobines : douchette (le code arrive comme une frappe
+         clavier suivie d'Entrée) ou appareil photo du téléphone / de la tablette. -->
+    <div class="scan-bar" id="scanBobines" hidden>
+      <div class="scan-ligne">
+        <div class="scan-champ">
+          <i class="ph ph-qr-code" aria-hidden="true"></i>
+          <input type="text" class="form-control" id="scanSaisie" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"
+                 placeholder="Scanner le QR d'une bobine, ou saisir son numéro" aria-label="Scanner le QR d'une bobine ou saisir son numéro"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();const v=this.value;this.value='';scanTraiter(v);}">
+        </div>
+        <button type="button" class="btn btn-secondary scan-cam-btn" id="scanCamBtn" onclick="scanCamera()"><i class="ph ph-camera" aria-hidden="true"></i> <span>Appareil photo</span></button>
+      </div>
+      <div class="scan-cam" id="scanCam" hidden>
+        <video id="scanVideo" playsinline muted aria-label="Image de l'appareil photo"></video>
+        <div class="scan-viseur" aria-hidden="true"></div>
+        <div class="scan-cam-msg" id="scanCamMsg">Placez le QR code de la bobine dans le cadre.</div>
+        <button type="button" class="btn scan-cam-stop" onclick="scanStop()"><i class="ph ph-x" aria-hidden="true"></i> Arrêter</button>
+      </div>
+      <div class="scan-retour" id="scanRetour" role="status" aria-live="polite"></div>
     </div>
     <div id="lignesBobines"></div>
     <div id="refaireBobines" style="display:none;background:#FFF7ED;border:1px solid #FED7AA;border-radius:10px;padding:12px;margin-top:4px">
@@ -3163,7 +3237,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
     </div>
     <div id="alertBobines" style="font-size:13px;margin-top:8px"></div>
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:12px">
-      <button class="btn btn-secondary" onclick="fermer('Bobines');location.reload()">Fermer</button>
+      <button class="btn btn-secondary" onclick="fermerBobines(true)">Fermer</button>
       <button class="btn btn-primary" id="btnValiderBobines" onclick="validerBobines(this)"><i class="ph ph-check-circle" aria-hidden="true"></i> Valider la sélection</button>
     </div>
   </div>
@@ -3608,7 +3682,7 @@ function ap(d){
   for(const[k,v]of Object.entries(d))if(v!==undefined)fd.append(k,String(v));
   return fetch(window.location.href,{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'},body:fd}).then(r=>r.json());
 }
-function fermer(m){document.getElementById('modal'+m).style.display='none';}
+function fermer(m){document.getElementById('modal'+m).style.display='none'; if(m==='Bobines'&&typeof scanStop==='function')scanStop();}
 
 // ── Voir détail commande ───────────────────────────────────────
 const _SL = {'en_attente':'⏳ <?= $lbl_attente ?>','modification_demandee':'✏️ À corriger','en_attente_livraison':'📋 <?= $lbl_prepa ?>','en_cours_livraison':'🚚 En livraison','recu':'✅ Reçu','livre':'✅ Livré','rejete':'❌ Rejeté','annule':'Annulé'};
@@ -4118,6 +4192,9 @@ async function ouvrirBobines(cmdId, numCmd, lecture){
   const peutRefaire = lecture && isGestionnaire;
   document.getElementById('refaireBobines').style.display = peutRefaire ? '' : 'none';
   document.getElementById('motifRefaire').value = '';
+  scanStop();
+  document.getElementById('scanBobines').hidden = !!lecture;
+  document.getElementById('scanRetour').innerHTML = '';
   currentBobinesCmd = cmdId;
   const box = document.getElementById('lignesBobines');
   box.innerHTML = '<div style="color:var(--muted);font-size:13px">Chargement…</div>';
@@ -4151,7 +4228,7 @@ async function ouvrirBobines(cmdId, numCmd, lecture){
       </div>`;
       continue;
     }
-    html += `<div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:10px" data-ligne="${l.id}" data-cible="${lg.films}" data-fb="${lg.films_bobine}" data-mm="${lg.manque_max}" data-mot="${mot}" data-inter="${lg.inter_site?1:0}">
+    html += `<div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:10px" data-ligne="${l.id}" data-type="${escB(lg.type||'')}" data-libelle="${escB(l.libelle||'')}" data-cible="${lg.films}" data-fb="${lg.films_bobine}" data-mm="${lg.manque_max}" data-mot="${mot}" data-inter="${lg.inter_site?1:0}">
       ${lg.inter_site ? `<div style="font-size:12px;color:#5B21B6;margin-bottom:6px">Bobines de <strong>${escB(lg.source_nom||'')}</strong> (en stock ou entamées, hors points pas encore validés). Vous pouvez céder moins que demandé, ou tout ce qu'il faut pour couvrir la demande, sans rouleau inutile. Les quantités sont les films restants.</div>` : ''}
       <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${escB(l.libelle)}</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Demandé : <strong>${demande}</strong> · type ${escB(lg.type||'?')}</div>
@@ -4179,6 +4256,8 @@ async function ouvrirBobines(cmdId, numCmd, lecture){
   if (box.querySelector('[data-inter="1"]')) document.getElementById('introBobines').style.display = 'none';
   if (lecture) return;
   box.querySelectorAll('[data-ligne]').forEach(bloc => compterBobines(bloc.querySelector('input[type=checkbox]') || bloc));
+  if (!box.querySelector('.bob-item')) document.getElementById('scanBobines').hidden = true;
+  else if (matchMedia('(pointer:fine)').matches) document.getElementById('scanSaisie').focus();
 }
 // Filtre par numéro ; une bobine cochée reste visible pour garder la somme lisible.
 function filtrerBobines(input){
@@ -4215,6 +4294,174 @@ function compterBobines(el){
   box.innerHTML = `${n} ${mot==='vignettes'?'rouleau(x)':'bobine(s)'} · <strong>${somme}</strong> / ${cible} ${mot}${ecart}${ok?' ✓':''}`;
   return ok;
 }
+// ══ Scan des bobines (QR code) ════════════════════════════════════════
+// Le QR porte « PIMM_CP;Format;NUMÉRO;Réf.;Série;Date;Films ». Le numéro
+// (3e champ) coche la bobine dans la liste de la bonne ligne ; un numéro
+// saisi à la main marche aussi. Rien n'est enregistré avant « Valider la
+// sélection » : le serveur refait tous les contrôles.
+let scanFlux = null, scanBoucle = null, scanDernier = {v: '', t: 0}, scanBuf = '', scanBufT = 0;
+
+// « Ã© » au lieu de « é » : texte UTF-8 relu en Latin-1 par le lecteur.
+function scanReparer(s){ try { if (/Ã.|Â./.test(s)) return decodeURIComponent(escape(s)); } catch(e){} return s; }
+// Douchette réglée en clavier QWERTY sur un poste AZERTY : « H001761-39 »
+// arrive en « Hàà&è&)"ç ». On retraduit la frappe.
+const SCAN_AZERTY = {'&':'1','é':'2','"':'3',"'":'4','(':'5','-':'6','è':'7','_':'8','ç':'9','à':'0',')':'-',
+  'a':'q','q':'a','z':'w','w':'z','A':'Q','Q':'A','Z':'W','W':'Z','m':';','M':':',',':'m','?':'M',';':',','.':'<',':':'.','/':'>','!':'/','§':'?','°':'_',
+  '1':'!','2':'@','3':'#','4':'$','5':'%','6':'^','7':'&','8':'*','9':'(','0':')'};
+function scanAzerty(s){ return [...s].map(c => SCAN_AZERTY[c] ?? c).join(''); }
+function scanLire(s){
+  const f = s.split(';').map(x => x.trim());
+  if (f.length >= 3) return {numero: f[2], format: f[1] || '', serie: f[4] || '', films: parseInt(f[6]) || null, qr: true};
+  return {numero: s.trim(), qr: false};
+}
+function scanTrouver(numero){
+  const n = numero.toLowerCase();
+  return [...document.querySelectorAll('#lignesBobines .bob-item')].filter(it => it.dataset.num === n);
+}
+function scanSon(ok){
+  try {
+    const ctx = scanSon.ctx || (scanSon.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = ok ? 1320 : 330; o.type = 'sine';
+    g.gain.setValueAtTime(.12, ctx.currentTime); g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + (ok ? .12 : .3));
+    o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + (ok ? .12 : .3));
+  } catch(e){}
+  if (navigator.vibrate) navigator.vibrate(ok ? 60 : [80, 60, 80]);
+}
+function scanMessage(type, html){
+  const box = document.getElementById('scanRetour');
+  box.querySelectorAll('.scan-msg').forEach(m => m.classList.add('ancien'));
+  const ic = {ok:'ph-check-circle', info:'ph-info', alerte:'ph-warning', erreur:'ph-x-circle'}[type];
+  box.insertAdjacentHTML('afterbegin', `<div class="scan-msg ${type}"><i class="ph ${ic}" aria-hidden="true"></i><div>${html}</div></div>`);
+  [...box.children].slice(3).forEach(m => m.remove());
+  scanSon(type === 'ok' || type === 'info');
+}
+async function scanTraiter(brut){
+  let s = scanReparer(String(brut || '').replace(/[\r\n\t]+/g, '').trim());
+  if (!s) return;
+  let lu = scanLire(s), items = scanTrouver(lu.numero);
+  if (!items.length) {                       // douchette QWERTY sur poste AZERTY ?
+    const alt = scanLire(scanAzerty(s));
+    const altItems = scanTrouver(alt.numero);
+    if (altItems.length || (!lu.qr && alt.qr)) { lu = alt; items = altItems; }
+  }
+  const num = escB(lu.numero);
+  if (!lu.numero) { scanMessage('erreur', 'Code illisible : rescannez l\'étiquette.'); return; }
+  // Déjà cochée ? Sinon, la première ligne où elle est proposée et pas encore complète.
+  const cochee = items.find(it => it.querySelector('input').checked);
+  if (cochee) { scanMessage('info', `<strong>${num}</strong> est déjà dans la sélection.`); cochee.scrollIntoView({block:'nearest'}); return; }
+  const cible = items.find(it => !compterBobines(it)) || items[0];
+  if (cible) {
+    const c = cible.querySelector('input');
+    c.checked = true; compterBobines(c);
+    const recherche = cible.closest('[data-ligne]').querySelector('input[type=search]');
+    if (recherche) filtrerBobines(recherche);
+    cible.classList.remove('scan-ok'); void cible.offsetWidth; cible.classList.add('scan-ok');
+    cible.scrollIntoView({block:'nearest', behavior:'smooth'});
+    const ecart = lu.films && parseInt(c.dataset.qs) !== lu.films
+      ? ` L'étiquette indique ${lu.films} films, l'ERP ${c.dataset.qs} (bobine entamée ou inventaire à vérifier).` : '';
+    scanMessage(ecart ? 'alerte' : 'ok', `<strong>${num}</strong> ajoutée à la sélection (${escB(cible.closest('[data-ligne]').dataset.libelle || '')}).${ecart}`);
+    return;
+  }
+  // Pas proposée : le serveur dit pourquoi.
+  const r = await ap({action:'scan_bobine', numero: lu.numero}).catch(() => ({success:false, message:'Vérification impossible : connexion perdue.'}));
+  if (!r.success) { scanMessage('erreur', escB(r.message)); return; }
+  const b = r.data, types = [...document.querySelectorAll('#lignesBobines [data-ligne]')].map(x => x.dataset.type);
+  const inter = !!document.querySelector('#lignesBobines [data-inter="1"]');
+  let pourquoi;
+  if (b.reservee_pour)                         pourquoi = `déjà réservée pour la commande ${escB(b.reservee_pour)}`;
+  else if (!types.includes(b.type_code))       pourquoi = `format ${escB(b.type_code)}, alors que cette commande demande ${escB([...new Set(types)].join(', ') || '?')}`;
+  else if (!inter && !b.a_entrepot)            pourquoi = `elle est sur le site ${escB(b.lieu)}, pas à l'entrepôt`;
+  else if (b.statut !== 'en_stock' && !inter)  pourquoi = `statut « ${escB(b.statut)} » : seules les bobines en stock sont proposées`;
+  else                                          pourquoi = `elle n'est pas disponible pour cette commande (${escB(b.lieu)}, ${escB(b.statut)})`;
+  scanMessage('erreur', `<strong>${escB(b.numero)}</strong> n'est pas proposée : ${pourquoi}.`);
+}
+// Douchette sans le curseur dans le champ : une rafale de touches très
+// rapprochées terminée par Entrée est un scan, pas une frappe.
+document.addEventListener('keydown', e => {
+  const m = document.getElementById('modalBobines');
+  const bar = document.getElementById('scanBobines');
+  if (!m || m.style.display !== 'flex' || !bar || bar.hidden) return;
+  const t = e.target;
+  if (t && (t.id === 'scanSaisie' || ['TEXTAREA','SELECT'].includes(t.tagName) || (t.tagName === 'INPUT' && !['checkbox','radio','button'].includes(t.type)))) {
+    // Code tapé dans la recherche d'une ligne : traité comme un scan.
+    if (e.key === 'Enter' && t.type === 'search' && t.value.trim()) { e.preventDefault(); const v = t.value; t.value = ''; filtrerBobines(t); scanTraiter(v); }
+    return;
+  }
+  const now = performance.now();
+  if (e.key === 'Enter') { if (scanBuf.length >= 6) { e.preventDefault(); scanTraiter(scanBuf); } scanBuf = ''; return; }
+  if (e.key.length !== 1) return;
+  if (now - scanBufT > 60) scanBuf = '';
+  scanBuf += e.key; scanBufT = now;
+});
+// Appareil photo : lecteur intégré du navigateur (Android, Chrome) ou, à
+// défaut (iPhone), bibliothèque jsQR chargée à la première utilisation.
+function scanJsQR(){
+  if (window.jsQR) return Promise.resolve(window.jsQR);
+  return new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+    s.onload = () => ok(window.jsQR); s.onerror = () => ko(new Error('jsQR'));
+    document.head.appendChild(s);
+  });
+}
+async function scanCamera(){
+  if (scanFlux) { scanStop(); return; }
+  const cam = document.getElementById('scanCam'), msg = document.getElementById('scanCamMsg'), video = document.getElementById('scanVideo');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { scanMessage('erreur', "Cet appareil ou ce navigateur ne donne pas accès à l'appareil photo. Utilisez la douchette ou saisissez le numéro."); return; }
+  cam.hidden = false; msg.textContent = "Ouverture de l'appareil photo…";
+  try {
+    scanFlux = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}}, audio: false});
+  } catch(e) {
+    cam.hidden = true; scanFlux = null;
+    scanMessage('erreur', e && e.name === 'NotAllowedError'
+      ? "Accès à l'appareil photo refusé : autorisez-le dans les réglages du navigateur pour ce site, puis réessayez."
+      : "Appareil photo indisponible sur cet appareil.");
+    return;
+  }
+  document.getElementById('scanCamBtn').innerHTML = '<i class="ph ph-camera-slash" aria-hidden="true"></i> <span>Arrêter</span>';
+  video.srcObject = scanFlux; await video.play().catch(() => {});
+  msg.textContent = 'Placez le QR code de la bobine dans le cadre.';
+  let lire;
+  if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats().catch(() => [])).includes('qr_code')) {
+    const det = new BarcodeDetector({formats: ['qr_code']});
+    lire = async () => { const r = await det.detect(video); return r[0] ? r[0].rawValue : null; };
+  } else {
+    let jsqr;
+    try { jsqr = await scanJsQR(); } catch(e) { scanStop(); scanMessage('erreur', 'Lecteur de QR code indisponible (pas de connexion ?). Utilisez la douchette ou saisissez le numéro.'); return; }
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d', {willReadFrequently: true});
+    lire = async () => {
+      const w = video.videoWidth, h = video.videoHeight; if (!w) return null;
+      const k = Math.min(1, 800 / Math.max(w, h)); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+      cx.drawImage(video, 0, 0, cv.width, cv.height);
+      const r = jsqr(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, {inversionAttempts: 'dontInvert'});
+      return r ? r.data : null;
+    };
+  }
+  let occupe = false;
+  scanBoucle = setInterval(async () => {
+    if (occupe || !scanFlux) return; occupe = true;
+    try {
+      const v = await lire();
+      // Le même code reste devant l'objectif : une seule lecture toutes les 2,5 s.
+      if (v && (v !== scanDernier.v || performance.now() - scanDernier.t > 2500)) {
+        scanDernier = {v, t: performance.now()};
+        await scanTraiter(v);
+      }
+    } catch(e){}
+    occupe = false;
+  }, 220);
+}
+function scanStop(){
+  if (scanBoucle) { clearInterval(scanBoucle); scanBoucle = null; }
+  if (scanFlux) { scanFlux.getTracks().forEach(t => t.stop()); scanFlux = null; }
+  const cam = document.getElementById('scanCam'); if (cam) cam.hidden = true;
+  const v = document.getElementById('scanVideo'); if (v) v.srcObject = null;
+  const b = document.getElementById('scanCamBtn'); if (b) b.innerHTML = '<i class="ph ph-camera" aria-hidden="true"></i> <span>Appareil photo</span>';
+}
+function fermerBobines(recharger){ scanStop(); fermer('Bobines'); if (recharger) location.reload(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) scanStop(); });
+
 let currentBobinesCmd = null;
 async function refaireBobines(btn){
   const ids = [...document.querySelectorAll('#lignesBobines .chk-refaire:checked')].map(c => parseInt(c.value));

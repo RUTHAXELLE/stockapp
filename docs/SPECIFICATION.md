@@ -1445,6 +1445,15 @@ fournisseur), `commande_origine_id` (commande d'origine), `motif_inter_site`,
   comptés : `films_restants` (ERP). Contrôle souple
   (`cmdbob_controle(..., true)`) : moins que demandé, ou de quoi couvrir la
   demande, sans rouleau inutile.
+- **Scan QR** (fenêtre « Choisir les bobines », toutes commandes) : le QR
+  porte `PIMM_CP;Format;Numéro;Réf.;Série;Date;Films` ; le 3e champ coche
+  la bobine dans la liste de la ligne (JS `scanTraiter()`). Douchette :
+  champ dédié, recherche d'une ligne, ou rafale de touches hors champ
+  terminée par Entrée ; frappe d'une douchette QWERTY sur poste AZERTY
+  retraduite, « Ã© » réparé. Appareil photo : `BarcodeDetector` si le
+  navigateur le propose, sinon jsQR (jsdelivr, chargé à la demande) ;
+  HTTPS requis. Bobine non proposée : action `scan_bobine` (lecture seule)
+  pour en donner la raison. L'enregistrement reste `assigner_bobines`.
 - **Réservation** : `cmdbob_reservee()` exclut la bobine du point journalier
   (sauf si elle était déjà dans le point rouvert), de l'affectation manuelle
   et de la demande d'utilisation.

@@ -500,6 +500,14 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
 3. **Lignes bobines et vignettes** : le GSB ou le gestionnaire de stock choisit les rouleaux précis à
    l'entrepôt (la somme de leurs films doit égaler la quantité demandée),
    puis « Valider la sélection ». Ils restent à l'entrepôt, réservés.
+   **Scan du QR code** : en haut de la fenêtre « Choisir les bobines »,
+   on scanne l'étiquette de chaque bobine, à la douchette ou avec
+   l'appareil photo du téléphone ou de la tablette (bouton « Appareil
+   photo »). La bobine est cochée sur la bonne ligne, avec un bip. Si elle
+   n'est pas proposée, la raison s'affiche (déjà réservée, autre format,
+   pas à l'entrepôt, inconnue). Un écart entre les films de l'étiquette et
+   le stock de l'ERP est signalé. Le numéro peut aussi être saisi à la
+   main. Rien n'est enregistré avant « Valider la sélection ».
 4. **La commande est préparée, ligne par ligne** (bouton « Répartir /
    préparer » ou « Préparer ») :
    - le **gestionnaire de stock** répartit : il choisit d'où sort chaque
