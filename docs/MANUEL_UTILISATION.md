@@ -521,8 +521,11 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
    le stock des dépôts (ou du site fournisseur) est **débité**. La commande
    passe **En livraison** et le site est prévenu.
 7. **Le livreur livre au site** (bouton « Livrer ») : il fait signer le BL par
-   le site et en joint la **photo**, obligatoire. La commande passe
-   **Livrée**.
+   le site et en joint la **photo**, obligatoire : « Prendre la photo du
+   BL » ouvre directement l'appareil photo du téléphone ; « Choisir une
+   image ou un PDF » reprend un fichier déjà enregistré. Un aperçu confirme
+   la pièce jointe avant l'envoi, et la photo est réduite dans le téléphone
+   pour passer même sur une connexion lente. La commande passe **Livrée**.
 
    **L'écran du livreur**, pensé pour le téléphone, remplace pour lui la
    liste : deux compteurs (**À récupérer**, **À livrer**), puis une carte

@@ -2549,7 +2549,17 @@ include __DIR__ . '/../templates/header.php';
 .liv-action.livrer:hover{background:#086445}
 .liv-confirmer{background:var(--success-d);color:#fff}
 .liv-confirmer:hover{background:#086445}
-.liv-confirmer:disabled{opacity:.6;cursor:progress}
+.liv-confirmer:disabled{opacity:.55;cursor:not-allowed}
+.liv-choix{display:grid;gap:8px}
+.liv-photo{width:100%;min-height:48px}
+.liv-apercu{display:flex;align-items:center;gap:12px;padding:10px;margin-bottom:10px;border:1.5px solid var(--border);border-radius:12px;background:var(--tertiary)}
+.liv-apercu[hidden]{display:none}
+.liv-apercu img{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}
+.liv-apercu-doc{width:64px;height:64px;display:grid;place-items:center;border-radius:8px;background:var(--white);font-size:30px;color:var(--danger-d);flex:none}
+.liv-apercu-doc[hidden]{display:none}
+.liv-apercu-t{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.liv-apercu-t strong{font-size:14px;color:var(--success-d)}
+[data-theme="dark"] .liv-apercu-t strong{color:#6EE7B7}
 .liv-sec{display:flex;gap:8px}
 .liv-sec .btn{flex:1;min-height:44px}
 .liv-vide{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:34px 18px;margin-bottom:26px;background:var(--white);border:1.5px dashed var(--border);border-radius:var(--radius)}
@@ -3181,14 +3191,24 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
   <div style="background:white;border-radius:18px;padding:24px;width:460px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.25)">
     <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;font-weight:800;color:var(--navy);margin-bottom:8px" id="titleLivrer">Livrer</h3>
     <div style="font-size:13px;color:var(--muted);margin-bottom:12px">Faites signer le bon de livraison par le site, puis prenez-le en photo.</div>
-    <div class="form-group" style="margin:0">
-      <label for="photoLivraison" style="font-size:12px;font-weight:700;color:var(--navy)">Photo du BL signé</label>
-      <input type="file" class="form-control" id="photoLivraison" required accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" style="margin-top:4px">
+    <!-- Deux entrées : l'appareil photo (capture, images seulement : un accept
+         qui mélange le PDF fait ignorer capture par Android, qui ouvre alors
+         le sélecteur de fichiers), ou un fichier déjà enregistré. -->
+    <input type="file" id="photoLivraisonCam" accept="image/*" capture="environment" hidden onchange="livChoisir(this)">
+    <input type="file" id="photoLivraison" accept="image/jpeg,image/png,image/webp,application/pdf" hidden onchange="livChoisir(this)">
+    <div class="liv-apercu" id="livApercu" hidden>
+      <img id="livApercuImg" alt="Photo du bon de livraison signé" hidden>
+      <span class="liv-apercu-doc" id="livApercuDoc" hidden><i class="ph ph-file-pdf" aria-hidden="true"></i></span>
+      <span class="liv-apercu-t"><strong>BL signé joint</strong><span id="livApercuNom"></span></span>
     </div>
-    <div id="alertLivrer" style="margin-top:8px"></div>
-    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px">
+    <div class="liv-choix">
+      <button type="button" class="btn btn-primary liv-photo" id="btnPhotoCam" onclick="document.getElementById('photoLivraisonCam').click()"><i class="ph ph-camera" aria-hidden="true"></i> <span id="livPhotoLbl">Prendre la photo du BL</span></button>
+      <button type="button" class="btn btn-secondary liv-photo" onclick="document.getElementById('photoLivraison').click()"><i class="ph ph-image" aria-hidden="true"></i> Choisir une image ou un PDF</button>
+    </div>
+    <div id="alertLivrer" role="status" aria-live="polite" style="margin-top:8px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;flex-wrap:wrap">
       <button class="btn btn-secondary" onclick="fermer('Livrer')">Annuler</button>
-      <button class="btn liv-confirmer" onclick="confirmerLivrer(this)"><i class="ph ph-check-circle" aria-hidden="true"></i> Confirmer la livraison</button>
+      <button class="btn liv-confirmer" id="btnConfirmerLivrer" onclick="confirmerLivrer(this)" disabled><i class="ph ph-check-circle" aria-hidden="true"></i> Confirmer la livraison</button>
     </div>
   </div>
 </div>
@@ -3482,20 +3502,62 @@ async function recupererCommande(id, num){
   const d = await ap({action:'recuperer', cmd_id:id});
   if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); } else toast(d.message,'danger');
 }
-let livrerCmdId = null;
+let livrerCmdId = null, livFichier = null, livApercuUrl = null;
 function ouvrirLivrer(id, num){
-  livrerCmdId = id;
+  livrerCmdId = id; livFichier = null;
   document.getElementById('titleLivrer').textContent = `📦 Livrer — ${num}`;
-  document.getElementById('photoLivraison').value = '';
+  ['photoLivraison', 'photoLivraisonCam'].forEach(i => document.getElementById(i).value = '');
+  livAfficher(null);
   document.getElementById('alertLivrer').innerHTML = '';
   document.getElementById('modalLivrer').style.display = 'flex';
 }
+// Photo réduite dans le téléphone avant l'envoi (1 800 px, JPEG) : un BL
+// reste lisible, l'envoi passe sur une connexion mobile et sous la limite
+// de 10 Mo du serveur. Une image illisible par le navigateur part telle quelle.
+function livReduire(f){
+  return new Promise(res => {
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+      const r = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+      if (r === 1 && f.size < 1.5e6) { URL.revokeObjectURL(url); return res(f); }
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * r); c.height = Math.round(img.naturalHeight * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => res(b ? new File([b], 'bl_signe.jpg', {type: 'image/jpeg'}) : f), 'image/jpeg', .82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); res(f); };
+    img.src = url;
+  });
+}
+function livAfficher(f){
+  const ap = document.getElementById('livApercu'), im = document.getElementById('livApercuImg'), doc = document.getElementById('livApercuDoc');
+  if (livApercuUrl) { URL.revokeObjectURL(livApercuUrl); livApercuUrl = null; }
+  ap.hidden = !f;
+  document.getElementById('btnConfirmerLivrer').disabled = !f;
+  document.getElementById('livPhotoLbl').textContent = f ? 'Reprendre la photo' : 'Prendre la photo du BL';
+  // Photo jointe : l'action suivante est de confirmer, la reprise passe au second plan.
+  const cam = document.getElementById('btnPhotoCam');
+  cam.classList.toggle('btn-primary', !f); cam.classList.toggle('btn-secondary', !!f);
+  if (!f) return;
+  const estImage = f.type.startsWith('image/');
+  im.hidden = !estImage; doc.hidden = estImage;
+  if (estImage) { livApercuUrl = URL.createObjectURL(f); im.src = livApercuUrl; }
+  document.getElementById('livApercuNom').textContent = estImage ? `Photo, ${Math.max(1, Math.round(f.size / 1024))} Ko` : f.name;
+}
+async function livChoisir(inp){
+  const f = inp.files[0]; inp.value = '';
+  if (!f) return;
+  document.getElementById('alertLivrer').innerHTML = '';
+  livFichier = f.type.startsWith('image/') ? await livReduire(f) : f;
+  livAfficher(livFichier);
+}
 async function confirmerLivrer(btn){
-  const f = document.getElementById('photoLivraison').files[0];
+  const f = livFichier;
   const al = document.getElementById('alertLivrer');
   if (!f) { al.innerHTML = '<div class="alert alert-danger">Prenez la photo du bon de livraison signé par le site.</div>'; return; }
   const fd = new FormData();
-  fd.append('action','livrer'); fd.append('cmd_id', livrerCmdId); fd.append('photo_livraison', f);
+  fd.append('action','livrer'); fd.append('cmd_id', livrerCmdId); fd.append('photo_livraison', f, f.name || 'bl_signe.jpg');
   btn.disabled = true;
   const d = await fetch(window.location.href, {method:'POST', headers:{'X-Requested-With':'XMLHttpRequest'}, body:fd}).then(r=>r.json()).catch(()=>({success:false,message:'Envoi impossible : vérifiez la connexion.'}));
   btn.disabled = false;
