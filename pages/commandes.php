@@ -1811,6 +1811,73 @@ $commandes = db_fetch_all(
 // Écarts de réception encore ouverts, par commande (badge + action du gestionnaire).
 $ecarts_ouverts = rcp_nb_ouverts(array_column($commandes, 'id'));
 
+// ── Écran du livreur : ses courses en cartes (téléphone d'abord) ─────────
+// Une carte par commande confiée : où récupérer, où livrer, quoi
+// transporter, qui appeler, et l'action du moment. Plus les livraisons des
+// 7 derniers jours. Aucun droit nouveau : mêmes actions, mêmes contrôles.
+$liv_vue = $flux_ok && $is_livreur;
+$liv_cours = $liv_hist = [];
+if ($liv_vue) {
+    $liv_depuis = date('Y-m-d H:i:s', strtotime('-7 days'));
+    $liv_rows = db_fetch_all(
+        "SELECT c.*, s.nom AS site_nom, " . ($cis_ok ? "src.nom" : "NULL") . " AS site_source_nom
+         FROM commandes c
+         LEFT JOIN sites s ON s.id = c.site_id
+         " . ($cis_ok ? "LEFT JOIN sites src ON src.id = c.site_source_id" : "") . "
+         WHERE c.livreur_id = ?
+           AND (c.statut IN ('prete_enlevement','en_cours_livraison')
+                OR (c.statut IN ('livree_site','recu') AND c.livree_at >= ?))
+         ORDER BY CASE c.statut WHEN 'en_cours_livraison' THEN 0 WHEN 'prete_enlevement' THEN 1 ELSE 2 END,
+                  COALESCE(c.livree_at, c.livreur_affecte_at, c.created_at) DESC",
+        [(int)$user['id'], $liv_depuis]);
+    // Contact d'un site : le coordinateur actif (celui qui a un téléphone d'abord).
+    $liv_contacts = [];
+    $liv_contact = function (int $site_id) use (&$liv_contacts): ?array {
+        if (!$site_id) return null;
+        return $liv_contacts[$site_id] ??= (db_fetch_one(
+            "SELECT CONCAT(u.prenom,' ',u.nom) AS nom, u.telephone FROM users u JOIN roles r ON r.id = u.role_id
+             WHERE r.slug = 'coordinateur_site' AND u.site_id = ? AND u.actif = 1
+             ORDER BY CASE WHEN COALESCE(u.telephone,'') = '' THEN 1 ELSE 0 END, u.id LIMIT 1", [$site_id]) ?: null);
+    };
+    $liv_noms_sites = [];
+    foreach ($liv_rows as $c) {
+        $bobs  = cmdbob_actif() ? cmdbob_par_ligne((int)$c['id']) : [];
+        $items = []; $depots = [];
+        foreach (db_fetch_all("SELECT * FROM commande_lignes WHERE commande_id=? AND statut_ligne='valide' ORDER BY id", [(int)$c['id']]) as $l) {
+            $q = $l['quantite_livree'] !== null ? (int)$l['quantite_livree'] : (int)$l['quantite'];
+            if ($q <= 0) continue;
+            if (cmdbob_est_rouleau($l['type_article'])) {
+                $nb = count($bobs[(int)$l['id']] ?? []);
+                $qte = $nb ? $nb . ' bobine' . ($nb > 1 ? 's' : '') : $q . ' ' . mb_strtolower((string)$l['unite']);
+            } else {
+                $qte = $q . ' ' . mb_strtolower((string)$l['unite']);
+            }
+            $items[] = ['libelle' => $l['libelle'], 'qte' => trim($qte)];
+            if (empty($c['site_source_id']) && ($d = cflux_depot_ligne($c, $l))) $depots[$d] = true;
+        }
+        if (!empty($c['site_source_id'])) {
+            $depart = [$c['site_source_nom'] ?? 'Site fournisseur'];
+        } else {
+            $depart = [];
+            foreach (array_keys($depots) as $d)
+                $depart[] = $liv_noms_sites[$d] ??= (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$d]) ?? 'Dépôt');
+        }
+        $carte = $c + [
+            'items'          => $items,
+            'depart'         => $depart,
+            'contact_depart' => !empty($c['site_source_id']) ? $liv_contact((int)$c['site_source_id']) : null,
+            'contact_arrivee'=> $liv_contact((int)$c['site_id']),
+        ];
+        if (in_array($c['statut'], ['prete_enlevement', 'en_cours_livraison'], true)) $liv_cours[] = $carte;
+        else $liv_hist[] = $carte;
+    }
+}
+/** Lien d'appel : numéro réduit aux chiffres (et + en tête). */
+function liv_tel(?string $t): string {
+    $t = trim((string)$t);
+    return $t === '' ? '' : (str_starts_with($t, '+') ? '+' : '') . preg_replace('/\D+/', '', $t);
+}
+
 // ── Articles avec données contextuelles intégrées (stock site, historique)
 // Pour coordinateur : site_force > 0 → données filtrées sur leur site
 // Pour autres profils : site_force = 0 → données non filtrées (stock central)
@@ -2434,6 +2501,81 @@ include __DIR__ . '/../templates/header.php';
 .qte-input{width:80px;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;text-align:center;font-weight:700}
 .qte-input:focus{border-color:#1B75BC;outline:none;box-shadow:0 0 0 2px rgba(27,117,188,.15)}
 .hist-chip{display:inline-block;padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:700;background:var(--tertiary);color:var(--muted)}
+/* ── Écran du livreur ─────────────────────────────────────────────── */
+.liv{max-width:1100px}
+.liv-cpts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:22px}
+.liv-cpt{display:flex;align-items:center;gap:14px;padding:14px 16px;background:var(--white);border:1.5px solid var(--border);border-radius:var(--radius)}
+.liv-cpt-ic{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:20px}
+.liv-cpt-ic.recup{background:var(--primary-l);color:var(--primary-d)}
+.liv-cpt-ic.livrer{background:#FFEDD5;color:#9A3412}
+.liv-cpt-n{display:block;font-family:'Plus Jakarta Sans',sans-serif;font-size:26px;font-weight:800;line-height:1;color:var(--text);font-variant-numeric:tabular-nums}
+.liv-cpt-l{display:block;margin-top:3px;font-size:13px;font-weight:600;color:var(--muted)}
+.liv-h{font-family:'Plus Jakarta Sans',sans-serif;font-size:15px;font-weight:700;color:var(--text);margin:0 0 12px}
+.liv-liste{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin:0 0 26px;padding:0}
+.liv-carte{min-width:0;display:flex;flex-direction:column;gap:14px;padding:16px;background:var(--white);border:1.5px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.liv-tete{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;min-width:0}
+.liv-num{font-family:'Plus Jakarta Sans',sans-serif;font-size:14.5px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.liv-etat{flex:none;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.liv-etat.recup{background:var(--primary-l);color:var(--primary-d)}
+.liv-etat.livrer{background:#FFEDD5;color:#9A3412}
+.liv-etat.attente{background:#FEF3C7;color:#8A5A00}
+.liv-etat.recue{background:#D1FAE5;color:#065F46}
+/* Itinéraire : deux étapes reliées, la première cochée une fois la commande récupérée. */
+.liv-trajet{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.liv-etape{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:10px;padding-bottom:12px}
+.liv-etape:last-child{padding-bottom:0}
+.liv-etape::before{content:"";position:absolute;left:10px;top:22px;bottom:0;border-left:1.5px dashed var(--border)}
+.liv-etape:last-child::before{display:none}
+.liv-point{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;background:var(--white);border:1.5px solid var(--primary-d);color:var(--primary-d)}
+.liv-etape.fait .liv-point{background:var(--success-d);border-color:var(--success-d);color:#fff}
+.liv-etape.arrivee .liv-point{border-color:#C2410C;color:#C2410C}
+.liv-etape-t{font-size:12px;font-weight:700;color:var(--muted);line-height:22px}
+.liv-etape-d{grid-column:2;min-width:0}
+.liv-lieu{display:block;font-size:15px;font-weight:700;color:var(--text);overflow-wrap:anywhere}
+.liv-etape.fait .liv-lieu{color:var(--muted);font-weight:600}
+.liv-tel{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:13.5px;font-weight:600;color:var(--primary-d);text-decoration:none}
+.liv-tel:hover{text-decoration:underline}
+.liv-contact{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.liv-quoi{border-top:1px solid var(--border);padding-top:12px}
+.liv-quoi-t{font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px}
+.liv-quoi ul{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.liv-quoi li{display:flex;justify-content:space-between;gap:12px;font-size:13.5px;color:var(--text)}
+.liv-quoi li span:first-child{min-width:0;overflow-wrap:anywhere}
+.liv-quoi li span:last-child{flex:none;font-weight:700;font-variant-numeric:tabular-nums}
+.liv-quoi .liv-plus{color:var(--muted);font-size:13px}
+.liv-action{width:100%;min-height:52px;font-size:14.5px;border-radius:12px;transition:background-color .18s cubic-bezier(.25,1,.5,1),transform .12s cubic-bezier(.25,1,.5,1)}
+.liv-action:active{transform:scale(.98)}
+.liv-action.livrer{background:var(--success-d);color:#fff;box-shadow:none}
+.liv-action.livrer:hover{background:#086445}
+.liv-confirmer{background:var(--success-d);color:#fff}
+.liv-confirmer:hover{background:#086445}
+.liv-confirmer:disabled{opacity:.6;cursor:progress}
+.liv-sec{display:flex;gap:8px}
+.liv-sec .btn{flex:1;min-height:44px}
+.liv-vide{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:34px 18px;margin-bottom:26px;background:var(--white);border:1.5px dashed var(--border);border-radius:var(--radius)}
+.liv-vide i{font-size:30px;color:var(--primary-d)}
+.liv-vide strong{font-size:15px;color:var(--text)}
+.liv-vide span{font-size:13.5px;color:var(--muted);max-width:42ch}
+.liv-hist{background:var(--white);border:1.5px solid var(--border);border-radius:var(--radius)}
+.liv-hist summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:52px;padding:0 16px;cursor:pointer;font-weight:700;font-size:14px;color:var(--text);list-style:none}
+.liv-hist summary::-webkit-details-marker{display:none}
+.liv-hist summary i{transition:transform .2s cubic-bezier(.25,1,.5,1)}
+.liv-hist[open] summary i{transform:rotate(180deg)}
+.liv-hist-l{list-style:none;margin:0;padding:0 16px 8px}
+.liv-hist-l li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:10px 0;border-top:1px solid var(--border)}
+.liv-hist-l .liv-num{font-size:14px}
+.liv-hist-l small{flex-basis:100%;font-size:13px;color:var(--muted)}
+.liv-hist-vide{padding:0 16px 14px;font-size:13.5px;color:var(--muted)}
+/* Téléphone : l'icône des compteurs cède sa place au libellé. */
+@media (max-width:480px){.liv-cpt{padding:12px 14px}.liv-cpt-ic{display:none}.liv-cpt-l{white-space:nowrap}}
+@media (prefers-reduced-motion:reduce){.liv-action,.liv-hist summary i{transition:none}.liv-action:active{transform:none}}
+[data-theme="dark"] .liv-cpt-ic.livrer,[data-theme="dark"] .liv-etat.livrer{background:rgba(251,146,60,.16);color:#FDBA74}
+[data-theme="dark"] .liv-cpt-ic.recup,[data-theme="dark"] .liv-etat.recup{background:rgba(124,146,255,.18);color:#C7D2FE}
+[data-theme="dark"] .liv-etat.attente{background:rgba(251,191,36,.16);color:#FCD34D}
+[data-theme="dark"] .liv-etat.recue{background:rgba(52,211,153,.16);color:#6EE7B7}
+[data-theme="dark"] .liv-point{border-color:#A5B4FC;color:#A5B4FC}
+[data-theme="dark"] .liv-etape.arrivee .liv-point{border-color:#FDBA74;color:#FDBA74}
+[data-theme="dark"] .liv-tel{color:#A5B4FC}
 </style>
 
 <?php
@@ -2442,6 +2584,124 @@ include __DIR__ . '/../templates/header.php';
 $lbl_attente = $is_coord ? 'En attente de validation' : 'À valider';
 $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 ?>
+<?php if ($liv_vue):
+    $liv_a_recup  = count(array_filter($liv_cours, fn($c) => $c['statut'] === 'prete_enlevement'));
+    $liv_a_livrer = count($liv_cours) - $liv_a_recup;
+    $liv_fmt = fn(?string $d) => $d ? date('d/m à H:i', strtotime($d)) : '';
+?>
+<!-- ═══ ÉCRAN DU LIVREUR ═══ -->
+<section class="liv" id="livVue" data-live aria-label="Mes livraisons">
+  <div class="liv-cpts">
+    <div class="liv-cpt">
+      <span class="liv-cpt-ic recup" aria-hidden="true"><i class="ph ph-package"></i></span>
+      <span><span class="liv-cpt-n"><?= $liv_a_recup ?></span><span class="liv-cpt-l">À récupérer</span></span>
+    </div>
+    <div class="liv-cpt">
+      <span class="liv-cpt-ic livrer" aria-hidden="true"><i class="ph ph-truck"></i></span>
+      <span><span class="liv-cpt-n"><?= $liv_a_livrer ?></span><span class="liv-cpt-l">À livrer</span></span>
+    </div>
+  </div>
+
+  <h2 class="liv-h">En cours</h2>
+  <?php if (!$liv_cours): ?>
+  <div class="liv-vide">
+    <i class="ph ph-truck" aria-hidden="true"></i>
+    <strong>Aucune commande à récupérer ni à livrer.</strong>
+    <span>Le gestionnaire de stock vous préviendra par notification dès qu'une commande vous sera confiée.</span>
+  </div>
+  <?php else: ?>
+  <ol class="liv-liste">
+    <?php foreach ($liv_cours as $c):
+        $a_livrer = $c['statut'] === 'en_cours_livraison';
+        $num = h($c['numero_commande']);
+        $depart = $c['depart'] ? implode(' · ', array_map('h', $c['depart'])) : 'Dépôt (voir le bon de livraison)';
+        $items = $c['items']; $plus = max(0, count($items) - 4); ?>
+    <li class="liv-carte">
+      <div class="liv-tete">
+        <span class="liv-num"><?= $num ?></span>
+        <?php if ($a_livrer): ?>
+        <span class="liv-etat livrer"><i class="ph ph-truck" aria-hidden="true"></i> À livrer</span>
+        <?php else: ?>
+        <span class="liv-etat recup"><i class="ph ph-package" aria-hidden="true"></i> À récupérer</span>
+        <?php endif; ?>
+      </div>
+
+      <ol class="liv-trajet" aria-label="Itinéraire">
+        <li class="liv-etape <?= $a_livrer ? 'fait' : '' ?>">
+          <span class="liv-point" aria-hidden="true"><?php if ($a_livrer): ?><i class="ph-bold ph-check"></i><?php endif; ?></span>
+          <span class="liv-etape-t"><?= $a_livrer ? 'Récupérée à' : 'Récupérer à' ?></span>
+          <div class="liv-etape-d">
+            <span class="liv-lieu"><?= $depart ?></span>
+            <?php if ($a_livrer && !empty($c['livraison_at'])): ?><span class="liv-contact">le <?= $liv_fmt($c['livraison_at']) ?></span><?php endif; ?>
+            <?php if (!$a_livrer && ($k = $c['contact_depart'])): ?>
+              <?php if (liv_tel($k['telephone'])): ?>
+              <a class="liv-tel" href="tel:<?= h(liv_tel($k['telephone'])) ?>"><i class="ph ph-phone" aria-hidden="true"></i> <?= h($k['nom']) ?> · <?= h($k['telephone']) ?></a>
+              <?php else: ?><span class="liv-contact">Contact : <?= h($k['nom']) ?></span><?php endif; ?>
+            <?php endif; ?>
+          </div>
+        </li>
+        <li class="liv-etape arrivee">
+          <span class="liv-point" aria-hidden="true"><i class="ph-fill ph-map-pin"></i></span>
+          <span class="liv-etape-t">Livrer à</span>
+          <div class="liv-etape-d">
+            <span class="liv-lieu"><?= h($c['site_nom'] ?? '') ?></span>
+            <?php if ($k = $c['contact_arrivee']): ?>
+              <?php if (liv_tel($k['telephone'])): ?>
+              <a class="liv-tel" href="tel:<?= h(liv_tel($k['telephone'])) ?>"><i class="ph ph-phone" aria-hidden="true"></i> <?= h($k['nom']) ?> · <?= h($k['telephone']) ?></a>
+              <?php else: ?><span class="liv-contact">Contact : <?= h($k['nom']) ?> (pas de téléphone enregistré)</span><?php endif; ?>
+            <?php endif; ?>
+          </div>
+        </li>
+      </ol>
+
+      <?php if ($items): ?>
+      <div class="liv-quoi">
+        <div class="liv-quoi-t"><?= count($items) ?> article<?= count($items) > 1 ? 's' : '' ?> à transporter</div>
+        <ul>
+          <?php foreach (array_slice($items, 0, 4) as $it): ?>
+          <li><span><?= h($it['libelle']) ?></span><span><?= h($it['qte']) ?></span></li>
+          <?php endforeach; ?>
+          <?php if ($plus): ?><li class="liv-plus">et <?= $plus ?> autre<?= $plus > 1 ? 's' : '' ?> (voir le détail)</li><?php endif; ?>
+        </ul>
+      </div>
+      <?php endif; ?>
+
+      <?php if ($a_livrer): ?>
+      <button type="button" class="btn liv-action livrer" onclick="ouvrirLivrer(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-camera" aria-hidden="true"></i> Livrer (photo du BL)</button>
+      <?php else: ?>
+      <button type="button" class="btn btn-primary liv-action" onclick="recupererCommande(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
+      <?php endif; ?>
+      <div class="liv-sec">
+        <button type="button" class="btn btn-secondary" onclick="voirDetail(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-eye" aria-hidden="true"></i> Détail</button>
+        <a class="btn btn-secondary" href="?id=<?= (int)$c['id'] ?>&amp;bl=1" target="_blank" rel="noopener" aria-label="Bon de livraison (PDF)"><i class="ph ph-file-text" aria-hidden="true"></i> BL</a>
+      </div>
+    </li>
+    <?php endforeach; ?>
+  </ol>
+  <?php endif; ?>
+
+  <details class="liv-hist">
+    <summary><span>Livrées sur 7 jours <span style="color:var(--muted);font-weight:600">(<?= count($liv_hist) ?>)</span></span> <i class="ph ph-caret-down" aria-hidden="true"></i></summary>
+    <?php if (!$liv_hist): ?>
+    <p class="liv-hist-vide">Aucune livraison ces 7 derniers jours.</p>
+    <?php else: ?>
+    <ul class="liv-hist-l">
+      <?php foreach ($liv_hist as $c): ?>
+      <li>
+        <span class="liv-num"><?= h($c['numero_commande']) ?></span>
+        <?php if ($c['statut'] === 'recu'): ?>
+        <span class="liv-etat recue"><i class="ph ph-check-circle" aria-hidden="true"></i> Reçue</span>
+        <?php else: ?>
+        <span class="liv-etat attente"><i class="ph ph-hourglass" aria-hidden="true"></i> À réceptionner</span>
+        <?php endif; ?>
+        <small><?= h($c['site_nom'] ?? '') ?> · livrée le <?= $liv_fmt($c['livree_at']) ?></small>
+      </li>
+      <?php endforeach; ?>
+    </ul>
+    <?php endif; ?>
+  </details>
+</section>
+<?php else: ?>
 <!-- ÉTAPES WORKFLOW (KPIs cliquables) -->
 <div class="cmd-steps" id="cmdSteps" data-live>
   <div class="step s-attente" onclick="filtrer('en_attente')">
@@ -2655,6 +2915,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
     </table>
   </div>
 </div>
+<?php endif; /* écran du livreur ou liste */ ?>
 
 <!-- ═══ MODAL NOUVELLE COMMANDE ═══ -->
 <?php if($can_create): ?>
@@ -2920,12 +3181,14 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
   <div style="background:white;border-radius:18px;padding:24px;width:460px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.25)">
     <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;font-weight:800;color:var(--navy);margin-bottom:8px" id="titleLivrer">Livrer</h3>
     <div style="font-size:13px;color:var(--muted);margin-bottom:12px">Faites signer le bon de livraison par le site, puis prenez-le en photo.</div>
-    <label for="photoLivraison" style="font-size:12px;font-weight:700;color:var(--navy)">Photo du BL signé *</label>
-    <input type="file" class="form-control" id="photoLivraison" accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" style="margin-top:4px">
+    <div class="form-group" style="margin:0">
+      <label for="photoLivraison" style="font-size:12px;font-weight:700;color:var(--navy)">Photo du BL signé</label>
+      <input type="file" class="form-control" id="photoLivraison" required accept="image/jpeg,image/png,image/webp,application/pdf" capture="environment" style="margin-top:4px">
+    </div>
     <div id="alertLivrer" style="margin-top:8px"></div>
     <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px">
       <button class="btn btn-secondary" onclick="fermer('Livrer')">Annuler</button>
-      <button class="btn btn-success" onclick="confirmerLivrer(this)"><i class="ph ph-check-circle" aria-hidden="true"></i> Confirmer la livraison</button>
+      <button class="btn liv-confirmer" onclick="confirmerLivrer(this)"><i class="ph ph-check-circle" aria-hidden="true"></i> Confirmer la livraison</button>
     </div>
   </div>
 </div>

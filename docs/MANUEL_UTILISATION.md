@@ -523,6 +523,15 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
 7. **Le livreur livre au site** (bouton « Livrer ») : il fait signer le BL par
    le site et en joint la **photo**, obligatoire. La commande passe
    **Livrée**.
+
+   **L'écran du livreur**, pensé pour le téléphone, remplace pour lui la
+   liste : deux compteurs (**À récupérer**, **À livrer**), puis une carte
+   par commande avec l'itinéraire (« Récupérer à » : entrepôt, magasin ou
+   site fournisseur ; « Livrer à » : site demandeur), le téléphone du
+   coordinateur à appeler d'un geste, les articles à transporter et un
+   grand bouton **Récupérer** ou **Livrer (photo du BL)**. Les commandes
+   livrées les 7 derniers jours restent visibles dans « Livrées sur 7
+   jours », avec leur état (à réceptionner, reçue).
 8. **Le coordinateur réceptionne**, ligne par ligne : tout reçu, partiel
    (avec la quantité) ou rien, en cochant les rouleaux arrivés. Tout manque
    exige un motif. Le BL signé en PDF n'est plus demandé si le livreur en a
