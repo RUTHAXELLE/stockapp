@@ -1792,6 +1792,8 @@ if ($flux_ok && $is_livreur) { $where[] = 'c.livreur_id=?'; $params[] = (int)$us
 elseif ($flux_ok && $is_magasinier) {
     [$_w, $_p] = cflux_sql_concerne_entrepot('c', (int)($user['site_id'] ?? 0));
     $where[] = $_w; array_push($params, ...$_p);
+    // Filtre « site demandeur » : il s'ajoute au périmètre de l'entrepôt.
+    if ($f_site) { $where[] = 'c.site_id=?'; $params[] = $f_site; }
 }
 elseif ($site_force && $cis_ok) { $where[] = '(c.site_id=? OR c.site_source_id=?)'; $params[] = $site_force; $params[] = $site_force; }
 elseif ($site_force) { $where[] = 'c.site_id=?'; $params[] = $site_force; }
@@ -2064,14 +2066,23 @@ $equip_operationnel_list = db_fetch_all(
 // statut filtre, pour rester exacts et cliquables meme quand un statut
 // est deja actif (cf. equipements.php pour le meme correctif).
 $where_kpi = ['1=1']; $params_kpi = [];
-if ($site_force)  { $where_kpi[] = 'c.site_id=?'; $params_kpi[] = $site_force; }
+// Magasinier : les commandes de son entrepôt seulement (comme sa liste).
+$kpi_magasinier = $flux_ok && $is_magasinier;
+if ($kpi_magasinier) {
+    [$_w, $_p] = cflux_sql_concerne_entrepot('c', (int)($user['site_id'] ?? 0));
+    $where_kpi[] = $_w; array_push($params_kpi, ...$_p);
+    if ($f_site) { $where_kpi[] = 'c.site_id=?'; $params_kpi[] = $f_site; }
+}
+elseif ($site_force)  { $where_kpi[] = 'c.site_id=?'; $params_kpi[] = $site_force; }
 elseif ($f_site)  { $where_kpi[] = 'c.site_id=?'; $params_kpi[] = $f_site; }
 $kpi_row = db_fetch_one(
     "SELECT SUM(CASE WHEN c.statut='en_attente' THEN 1 ELSE 0 END) AS attente,
             SUM(CASE WHEN c.statut IN ('en_attente_livraison','prete_enlevement') THEN 1 ELSE 0 END) AS attente_liv,
             SUM(CASE WHEN c.statut IN ('en_cours_livraison','livree_site') THEN 1 ELSE 0 END) AS en_cours,
             SUM(CASE WHEN c.statut='recu' THEN 1 ELSE 0 END) AS recu,
-            SUM(CASE WHEN c.statut='modification_demandee' THEN 1 ELSE 0 END) AS a_corriger
+            SUM(CASE WHEN c.statut='modification_demandee' THEN 1 ELSE 0 END) AS a_corriger,
+            SUM(CASE WHEN c.statut='en_attente_livraison' THEN 1 ELSE 0 END) AS a_preparer,
+            SUM(CASE WHEN c.statut='prete_enlevement' THEN 1 ELSE 0 END) AS pretes
      FROM commandes c
      WHERE ".implode(' AND ',$where_kpi),
     $params_kpi
@@ -2082,6 +2093,8 @@ $kpi = [
     'en_cours'       => (int)($kpi_row['en_cours'] ?? 0),
     'recu'           => (int)($kpi_row['recu'] ?? 0),
     'a_corriger'     => (int)($kpi_row['a_corriger'] ?? 0),
+    'a_preparer'     => (int)($kpi_row['a_preparer'] ?? 0),
+    'pretes'         => (int)($kpi_row['pretes'] ?? 0),
 ];
 
 // ── Export PDF (Dompdf — pas de URL navigateur, couleurs marque, signatures)
@@ -2781,6 +2794,24 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 <?php else: ?>
 <!-- ÉTAPES WORKFLOW (KPIs cliquables) -->
 <div class="cmd-steps" id="cmdSteps" data-live>
+  <?php if ($kpi_magasinier): /* magasinier : les étapes de son entrepôt */ ?>
+  <div class="step s-valide" onclick="filtrer('en_attente_livraison')">
+    <div class="s-num"><?= $kpi['a_preparer'] ?></div>
+    <div class="s-lbl"><i class="ph ph-clipboard-text" aria-hidden="true"></i> À préparer</div>
+  </div>
+  <div class="step s-attente" onclick="filtrer('prete_enlevement')">
+    <div class="s-num"><?= $kpi['pretes'] ?></div>
+    <div class="s-lbl"><i class="ph ph-package" aria-hidden="true"></i> Prête à enlever</div>
+  </div>
+  <div class="step s-livraison" onclick="filtrer('en_cours_livraison')">
+    <div class="s-num"><?= $kpi['en_cours'] ?></div>
+    <div class="s-lbl"><i class="ph ph-truck" aria-hidden="true"></i> En livraison</div>
+  </div>
+  <div class="step s-recu" onclick="filtrer('recu')">
+    <div class="s-num"><?= $kpi['recu'] ?></div>
+    <div class="s-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Reçu</div>
+  </div>
+  <?php else: ?>
   <div class="step s-attente" onclick="filtrer('en_attente')">
     <div class="s-num"><?= $kpi['attente'] ?></div>
     <div class="s-lbl">⏳ <?= $lbl_attente ?></div>
@@ -2801,14 +2832,15 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
     <div class="s-num"><?= $kpi['recu'] ?></div>
     <div class="s-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Reçu</div>
   </div>
+  <?php endif; ?>
 </div>
 
 <!-- TOOLBAR -->
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:10px">
   <form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center" id="frmFiltres">
     <?php if(!$site_force): ?>
-    <select name="site" onchange="cmdFiltrer(this.form)" aria-label="Filtrer par site" style="padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;background:white;outline:none">
-      <option value="">Tous les sites</option>
+    <select name="site" onchange="cmdFiltrer(this.form)" aria-label="<?= $kpi_magasinier ? 'Filtrer par site demandeur' : 'Filtrer par site' ?>" style="padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;background:white;outline:none">
+      <option value=""><?= $kpi_magasinier ? 'Tous les sites demandeurs' : 'Tous les sites' ?></option>
       <?php foreach($sites_list as $s): ?>
       <option value="<?= $s['id'] ?>" <?= $f_site==$s['id']?'selected':'' ?>><?= h($s['nom']) ?></option>
       <?php endforeach; ?>
@@ -2816,8 +2848,10 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
     <?php endif; ?>
     <select name="statut" id="selStatut" onchange="cmdFiltrer(this.form)" aria-label="Filtrer par statut" style="padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;background:white;outline:none">
       <option value="">Tous statuts</option>
+      <?php if (!$kpi_magasinier): ?>
       <option value="en_attente" <?= $f_statut==='en_attente'?'selected':'' ?>>⏳ En attente validation</option>
       <option value="modification_demandee" <?= $f_statut==='modification_demandee'?'selected':'' ?>>✏️ À corriger</option>
+      <?php endif; ?>
       <option value="en_attente_livraison" <?= $f_statut==='en_attente_livraison'?'selected':'' ?>>📋 <?= $lbl_prepa ?></option>
       <?php if($flux_ok): ?>
       <option value="prete_enlevement" <?= $f_statut==='prete_enlevement'?'selected':'' ?>>📦 Prête à enlever</option>
@@ -2827,7 +2861,9 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <option value="livree_site" <?= $f_statut==='livree_site'?'selected':'' ?>>📥 À réceptionner (livrée)</option>
       <?php endif; ?>
       <option value="recu" <?= $f_statut==='recu'?'selected':'' ?>>✅ Reçu</option>
+      <?php if (!$kpi_magasinier): ?>
       <option value="rejete" <?= $f_statut==='rejete'?'selected':'' ?>>❌ Rejeté</option>
+      <?php endif; ?>
     </select>
   </form>
   <?php if($can_create): ?>

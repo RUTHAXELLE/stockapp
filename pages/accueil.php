@@ -489,7 +489,7 @@ setInterval(() => { if (!document.hidden) refreshNotifs(); }, 20000);
 // événements utilisateur, jamais sur les requêtes de fond, pour la même
 // raison que dans footer.php.
 (function() {
-  const DELAI_MS = 15 * 60 * 1000; // doit rester aligné sur INACTIVITY_TIMEOUT (includes/db.php)
+  const DELAI_MS = <?= (int)(function_exists('session_delai_inactivite') ? session_delai_inactivite() : INACTIVITY_TIMEOUT) * 1000 ?>; // = session_delai_inactivite() (includes/session.php)
   let timer = null;
   function reinitialiser() {
     if (timer) clearTimeout(timer);

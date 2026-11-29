@@ -297,9 +297,10 @@ function liveRefresh(opts) {
 // onglet resté ouvert et visible mais que personne ne touche ne se
 // déconnecterait jamais, à cause du polling qui tournerait quand même.
 (function() {
-  // 15 minutes — doit rester aligné sur INACTIVITY_TIMEOUT (includes/db.php) :
-  // deux délais différents donneraient une déconnexion qui dépend de l'onglet.
-  const DELAI_MS = 15 * 60 * 1000;
+  // Même délai que le garde-fou serveur (session_delai_inactivite() :
+  // 15 min, 8 h pour le livreur) : deux délais différents donneraient une
+  // déconnexion qui dépend de l'onglet.
+  const DELAI_MS = <?= (int)(function_exists('session_delai_inactivite') ? session_delai_inactivite() : INACTIVITY_TIMEOUT) * 1000 ?>;
   let timer = null;
   function reinitialiser() {
     if (timer) clearTimeout(timer);

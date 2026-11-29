@@ -85,6 +85,20 @@ function current_user(): ?array {
 
 function is_logged_in(): bool { return isset($_SESSION['user_id']); }
 
+/**
+ * Délai de déconnexion pour inactivité, en secondes, selon le rôle de la
+ * personne connectée : 8 h pour le livreur, 15 min pour tous les autres.
+ * Lu en base à chaque requête (pas en session) : un changement de rôle
+ * s'applique tout de suite.
+ */
+function session_delai_inactivite(): int {
+    static $d = null;
+    if ($d !== null) return $d;
+    if (empty($_SESSION['user_id'])) return $d = INACTIVITY_TIMEOUT;
+    $slug = db_fetch_value("SELECT r.slug FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?", [(int)$_SESSION['user_id']]);
+    return $d = ($slug === 'livreur' && defined('INACTIVITY_TIMEOUT_LIVREUR')) ? INACTIVITY_TIMEOUT_LIVREUR : INACTIVITY_TIMEOUT;
+}
+
 function require_auth(): void {
     if (!is_logged_in()) {
         header('Location: ' . APP_URL . '/login.php');
@@ -95,7 +109,7 @@ function require_auth(): void {
     // sont jamais envoyées tant que l'onglet est masqué, donc last_activity
     // ne progresse pas pendant ce temps — seul un vrai retour sur l'appli
     // (onglet redevenu visible, rechargement) peut la faire avancer.
-    if (!empty($_SESSION['last_activity']) && (time() - $_SESSION['last_activity']) > INACTIVITY_TIMEOUT) {
+    if (!empty($_SESSION['last_activity']) && (time() - $_SESSION['last_activity']) > session_delai_inactivite()) {
         // Même trace que le chemin JS, qui passe par auth_logout(true) : sans
         // elle, le cas le plus fréquent — l'onglet laissé de côté — n'apparaît
         // nulle part, et l'audit ne montre que les déconnexions volontaires.

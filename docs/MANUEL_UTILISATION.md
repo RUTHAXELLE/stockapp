@@ -519,7 +519,10 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
      choisir les bobines. Son site principal doit être l'entrepôt :
      Admin → Utilisateurs refuse un autre site. En préparant, il voit le
      stock de son entrepôt, avec une alerte si la quantité préparée le
-     dépasse. Comme le livreur et le coordinateur, il ne voit pas les prix. Si l'entrepôt n'a pas de magasinier actif, le
+     dépasse. Comme le livreur et le coordinateur, il ne voit pas les prix.
+     Ses compteurs (À préparer, Prête à enlever, En livraison, Reçu) et sa
+     liste ne portent que sur les commandes de son entrepôt, filtrables par
+     site demandeur. Si l'entrepôt n'a pas de magasinier actif, le
      gestionnaire les prépare ;
    - préparer, c'est indiquer la quantité qui partira (motif obligatoire si
      elle diffère). **Rien ne sort encore du stock.**
@@ -545,7 +548,9 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
    coordinateur à appeler d'un geste, les articles à transporter et un
    grand bouton **Récupérer** ou **Livrer (photo du BL)**. Les commandes
    livrées les 7 derniers jours restent visibles dans « Livrées sur 7
-   jours », avec leur état (à réceptionner, reçue).
+   jours », avec leur état (à réceptionner, reçue). Le livreur n'est
+   déconnecté qu'après 8 heures sans activité (15 minutes pour les autres
+   profils) : il n'a pas à se reconnecter en arrivant sur le site.
 8. **Le coordinateur réceptionne**, ligne par ligne : tout reçu, partiel
    (avec la quantité) ou rien, en cochant les rouleaux arrivés. Tout manque
    exige un motif. Le BL signé en PDF n'est plus demandé si le livreur en a
