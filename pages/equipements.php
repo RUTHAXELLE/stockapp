@@ -107,13 +107,46 @@ function _prochain_numero_serie(int $nomenclature_id): string {
     // CONCAT() au lieu de || (qui vaut OR en MySQL hors PIPES_AS_CONCAT).
     // Cette requête était restée en syntaxe PostgreSQL sur la branche :
     // la création d'un équipement échouait faute de numéro.
+    // Séquence de tout le préfixe, quel que soit le type (nomenclature) et
+    // même pour un équipement supprimé : le numéro interne est unique en
+    // base, un numéro pris par un autre type faisait échouer la création.
     $seq = (int)db_fetch_value(
         "SELECT COALESCE(MAX(CAST(REGEXP_REPLACE(numero_serie_interne,'.*-','') AS UNSIGNED)),0)+1
          FROM equipements
-         WHERE nomenclature_id=? AND numero_serie_interne REGEXP CONCAT('^', ?, '-[A-Z]+-[0-9]+$')",
-        [$nomenclature_id, $code]
+         WHERE numero_serie_interne REGEXP CONCAT('^', ?, '-[A-Z]+-[0-9]+$')",
+        [$code]
     );
-    return $code . '-EMUCI-' . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
+    // Garde-fou : un numéro hors séquence (saisi à la main) peut occuper la place.
+    do {
+        $num = $code . '-EMUCI-' . str_pad((string)$seq++, 4, '0', STR_PAD_LEFT);
+    } while (db_fetch_value("SELECT 1 FROM equipements WHERE numero_serie_interne=?", [$num]));
+    return $num;
+}
+
+/**
+ * Doublon de numéro de série avant enregistrement, avec un message clair
+ * (la base refusait le numéro interne par une erreur SQL brute, affichée
+ * « HTTP 500 » sans explication). Renvoie le message, ou null.
+ * Interne : unique en base, équipements supprimés compris. Externe (n° du
+ * fabricant) : parmi les équipements actifs, sans tenir compte de la casse.
+ */
+function _doublon_numero_serie(string $nsi, string $nse, int $sauf_id, int $nom_id, ?string $nse_avant = null): ?string {
+    $decrire = function (array $e): string {
+        $lib = trim(($e['marque'] ?? '') . ' ' . ($e['modele'] ?? '')) ?: 'un équipement';
+        return "$lib (n° interne {$e['numero_serie_interne']}"
+            . ((int)$e['actif'] ? ', site : ' . ($e['site_nom'] ?? 'non affecté') : ', équipement supprimé') . ')';
+    };
+    $sql = "SELECT e.id, e.marque, e.modele, e.numero_serie_interne, e.actif, s.nom AS site_nom
+            FROM equipements e LEFT JOIN sites s ON s.id = e.site_id WHERE e.id <> ? AND ";
+    if ($nsi !== '' && ($e = db_fetch_one($sql . "e.numero_serie_interne = ?", [$sauf_id, $nsi])))
+        return "Le N° série interne $nsi est déjà utilisé par " . $decrire($e) . '.'
+            . (!$sauf_id ? ' Numéro libre proposé : ' . _prochain_numero_serie($nom_id) . '.' : '');
+    // Modification : un n° externe inchangé n'est pas revérifié (des doublons
+    // anciens, à traiter par « Doublons », ne doivent pas bloquer la fiche).
+    $nse_inchange = $nse_avant !== null && mb_strtolower(trim($nse_avant)) === mb_strtolower($nse);
+    if ($nse !== '' && !$nse_inchange && ($e = db_fetch_one($sql . "e.actif = 1 AND LOWER(TRIM(e.numero_serie_origine)) = LOWER(?) ORDER BY e.id LIMIT 1", [$sauf_id, $nse])))
+        return "Le N° série externe $nse est déjà enregistré : " . $decrire($e) . '. Vérifiez qu\'il ne s\'agit pas du même matériel.';
+    return null;
 }
 
 // ── IMPORT EN MASSE (Excel/CSV) — bouton "Importer" à côté de "Ajouter".
@@ -453,6 +486,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             if (!$dt || $dt->format('Y-m-d') !== $date_achat) json_response(false, "Date d'acquisition invalide.");
         }
         if ($prix_achat < 0) json_response(false, "Le prix d'achat ne peut pas être négatif.");
+        // Numéros de série déjà pris : message clair plutôt qu'une erreur SQL.
+        if ($err = _doublon_numero_serie($nsi, $nse, $action === 'modifier' ? (int)($_POST['id'] ?? 0) : 0, $nom_id,
+                                         $action === 'modifier' ? (string)($avant['numero_serie_origine'] ?? '') : null))
+            json_response(false, $err);
 
         // Calcul fin cycle OHADA
         $duree_mois     = $ohada_durees[$f_categorie] ?? $ohada_durees['default'];
@@ -462,6 +499,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 
         $label = ($marque ? $marque . ' ' : '') . ($modele ?: $nsi);
 
+        // Course (deux enregistrements simultanés) : la contrainte d'unicité
+        // de la base tranche ; on traduit son refus en message lisible.
+        try {
         if ($action === 'creer') {
             if ($nsi === '' || $nsi === '0') $nsi = _prochain_numero_serie($nom_id);
             $numero_chrono = (int)db_fetch_value("SELECT COALESCE(MAX(numero_chrono),0)+1 FROM equipements");
@@ -500,6 +540,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             }
             audit_log($user['id'],'UPDATE','equipements',$id,"Modification équipement: $label");
             json_response(true,'Équipement mis à jour.');
+        }
+        } catch (PDOException $e) {
+            // 23505 (PostgreSQL) / 23000 (MySQL) : contrainte d'unicité.
+            if (in_array((string)$e->getCode(), ['23505', '23000'], true))
+                json_response(false, "Le N° série interne $nsi vient d'être pris par un autre enregistrement : rechargez la fiche et réessayez.");
+            throw $e;
         }
     }
 
