@@ -160,8 +160,12 @@ function cflux_repartition_defaut(int $cmd_id): void {
  */
 function cflux_sql_concerne_entrepot(string $c, int $site_id): array {
     $sql = "EXISTS (SELECT 1 FROM commande_lignes x WHERE x.commande_id=$c.id AND (x.depot_source_id=?";
+    // Rouleaux : seulement les lignes validées d'une commande validée (pas
+    // celles en attente, rejetées ou annulées).
     if ($site_id && $site_id === cmdbob_entrepot_id())
-        $sql .= " OR (x.type_article IN " . CMDBOB_TYPES_SQL . (cis_actif() ? " AND $c.site_source_id IS NULL" : "") . ")";
+        $sql .= " OR (x.type_article IN " . CMDBOB_TYPES_SQL . " AND x.statut_ligne='valide' AND x.quantite > 0"
+              . " AND $c.statut IN ('en_attente_livraison','prete_enlevement','en_cours_livraison','livree_site','recu','livre')"
+              . (cis_actif() ? " AND $c.site_source_id IS NULL" : "") . ")";
     return [$sql . "))", [$site_id]];
 }
 
