@@ -53,7 +53,9 @@ $is_livreur    = $role_slug === CFLUX_ROLE_LIVREUR;    // récupère et livre le
 $est_admin     = in_array($role_slug, ['admin', 'superadmin'], true);
 $ctx_prep      = ['admin' => $est_admin, 'gestionnaire' => $is_gestionnaire, 'magasinier' => $is_magasinier,
                   'coord' => $is_coord, 'site_id' => (int)($user['site_id'] ?? 0)];
-$voir_prix     = !$is_coord; // coordinateur ne voit pas les prix
+// Prix : ni le coordinateur, ni le magasinier d'entrepôt, ni le livreur
+// (ils préparent ou transportent, la valeur ne leur sert pas).
+$voir_prix     = !$is_coord && !$is_magasinier && !$is_livreur;
 
 $site_force    = ($is_coord && $user['site_id']) ? (int)$user['site_id'] : 0;
 // Le magasin (option de la matrice) ouvre la page même sans commandes.can_read.
@@ -1460,6 +1462,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     && empty($_cmd_v['site_source_id']) && $_l['a_depot'] && !cmdbob_est_rouleau($_l['type_article'])
                     && empty($_l['prepare_at']) && $_l['statut_ligne'] === 'valide';
                 $_l['prepare_par_nom'] = $_l['prepare_par'] ? db_fetch_value("SELECT CONCAT(prenom,' ',nom) FROM users WHERE id=?", [(int)$_l['prepare_par']]) : null;
+                // Stock du dépôt, dans l'unité de la ligne, pour qui prépare (son
+                // dépôt) ou répartit (chaque dépôt possible) : un manque se voit à
+                // la préparation, pas seulement au refus de l'enlèvement.
+                if (($_l['peut_preparer'] || $_l['peut_repartir']) && !cmdbob_est_rouleau($_l['type_article']) && rcp_cle_stock($_l)) {
+                    $_u = max(1, rcp_unites($_l, 1));
+                    $_deps = $_l['peut_repartir'] ? array_map('intval', array_column($depots_list, 'id')) : ($_dep ? [$_dep] : []);
+                    $_l['stocks'] = (object)[];
+                    foreach ($_deps as $_d) $_l['stocks']->{$_d} = intdiv((int)rcp_stock($_l, $_d), $_u);
+                }
             }
             $_l['peut_sd'] = $cis_ok && $is_gestionnaire && empty($_cmd_v['site_source_id'])
                 && $_cmd_v['statut'] === 'en_attente_livraison' && $_l['statut_ligne'] === 'valide'
@@ -3442,12 +3453,30 @@ function majPrepLigne(i){
   cell.innerHTML = fait + `<label style="font-size:12px;font-weight:700;color:var(--navy)">Quantité préparée *</label>
     <input type="number" class="form-control prep-qte" data-idx="${i}" value="${q}" min="0" max="${l.quantite}" step="1" oninput="majMotifPrep(${i})"
       style="border-radius:8px;text-align:center;font-weight:800;margin-top:3px" ${l.qte_bobines!==undefined?'readonly title="Quantité issue des bobines choisies"':''}>
-    <input type="text" class="form-control prep-motif" data-idx="${i}" placeholder="Motif de l'écart *" value="${escB(l.motif_ecart||'')}" style="display:none;margin-top:6px;font-size:12px;border-radius:8px;border-color:var(--warning)">`;
+    <input type="text" class="form-control prep-motif" data-idx="${i}" placeholder="Motif de l'écart *" value="${escB(l.motif_ecart||'')}" style="display:none;margin-top:6px;font-size:12px;border-radius:8px;border-color:var(--warning)">
+    <div id="prepStock${i}" role="status" aria-live="polite" style="font-size:12px;margin-top:6px"></div>`;
   majMotifPrep(i);
+}
+// Stock du dépôt d'où sort la ligne (celui choisi dans « Sort de », sinon le sien).
+function stockPrep(i){
+  const l = lignesPrep[i];
+  if (!l.stocks) return null;
+  const sel = document.querySelector(`.prep-depot[data-idx="${i}"]`);
+  const dep = sel ? sel.value : String(l.depot_effectif || '');
+  if (!(dep in l.stocks)) return null;
+  const nom = sel ? ((depotsPrepData.find(d => String(d.id) === dep) || {}).nom) : l.depot_nom;
+  return {n: l.stocks[dep], nom};
 }
 function majMotifPrep(i){
   const l = lignesPrep[i], q = document.querySelector(`.prep-qte[data-idx="${i}"]`), m = document.querySelector(`.prep-motif[data-idx="${i}"]`);
   if (q && m) m.style.display = (parseInt(q.value)||0) !== l.quantite ? '' : 'none';
+  const box = document.getElementById(`prepStock${i}`), s = stockPrep(i);
+  if (!box) return;
+  if (!s || !q) { box.innerHTML = ''; return; }
+  const trop = (parseInt(q.value) || 0) > s.n;
+  box.innerHTML = trop
+    ? `<span style="color:var(--danger-d);font-weight:700"><i class="ph ph-warning" aria-hidden="true"></i> Stock à ${escB(s.nom || 'ce dépôt')} : ${s.n} ${escB(l.unite || '')}. Au-delà, l'enlèvement par le livreur sera refusé.</span>`
+    : `<span style="color:var(--muted)">Stock à ${escB(s.nom || 'ce dépôt')} : <strong style="color:var(--text)">${s.n} ${escB(l.unite || '')}</strong></span>`;
 }
 async function enregistrerPreparation(btn){
   const out = [];

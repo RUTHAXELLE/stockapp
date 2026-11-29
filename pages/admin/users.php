@@ -16,6 +16,19 @@ $user        = current_user();
 $page_title  = 'Gestion des utilisateurs';
 $active_page = 'users';
 
+/**
+ * Rôle qui exige un site d'un type donné : le magasinier d'entrepôt n'est
+ * rattaché à ses commandes que par son site (users.site_id). Sans entrepôt,
+ * il ne voyait aucune commande, sans que rien le signale.
+ */
+function users_controle_site_role(int $role_id, ?int $site_id): ?string {
+    $slug = db_fetch_value("SELECT slug FROM roles WHERE id=?", [$role_id]);
+    if ($slug === 'magasinier_entrepot'
+        && (!$site_id || db_fetch_value("SELECT type FROM sites WHERE id=?", [$site_id]) !== 'entrepot'))
+        return "Un magasinier d'entrepôt doit être rattaché à un entrepôt : choisissez l'entrepôt comme site principal.";
+    return null;
+}
+
 // ============================================================
 //  AJAX
 // ============================================================
@@ -26,6 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     // ── CRÉER
     if ($action === 'create') {
         require_permission('users', 'can_create');
+        if ($err = users_controle_site_role((int)($_POST['role_id'] ?? 0), (int)($_POST['site_id'] ?? 0) ?: null)) json_response(false, $err);
         $result = auth_create_user([
             'nom'       => trim($_POST['nom']       ?? ''),
             'prenom'    => trim($_POST['prenom']    ?? ''),
@@ -54,6 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (!$nom || !$prenom || !$email) json_response(false, 'Nom, prénom et email obligatoires (lettres uniquement pour nom/prénom).');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) json_response(false, 'Email invalide.');
         if ($tel !== '' && !is_valid_telephone($tel)) json_response(false, 'Téléphone invalide (10 chiffres exactement).');
+        if ($err = users_controle_site_role($role_id, $site_id)) json_response(false, $err);
 
         // Empêcher de se rétrograder soi-même
         if ($id === $user['id'] && $role_id !== (int)$user['role_id'])
@@ -164,7 +179,7 @@ $rows = db_fetch_all(
 );
 
 $roles_list = db_fetch_all("SELECT id,nom,slug FROM roles ORDER BY id");
-$sites_list = db_fetch_all("SELECT id,nom FROM sites WHERE actif=1 ORDER BY nom");
+$sites_list = db_fetch_all("SELECT id,nom,type FROM sites WHERE actif=1 ORDER BY nom");
 
 include __DIR__ . '/../../templates/header.php';
 ?>
@@ -343,20 +358,21 @@ $role_palette = ['#1B75BC','#E67E22','#27AE60','#8E44AD','#C0392B','#16A085','#B
       </div>
       <div class="form-row cols-2">
         <div class="form-group"><label>Rôle *</label>
-          <select class="form-control" id="uRole">
+          <select class="form-control" id="uRole" onchange="uAideSite()">
             <?php foreach($roles_list as $r):
               if($r['slug']==='superadmin' && $user['role_slug']!=='superadmin') continue; ?>
-            <option value="<?= $r['id'] ?>"><?= h($r['nom']) ?></option>
+            <option value="<?= $r['id'] ?>" data-slug="<?= h($r['slug']) ?>"><?= h($r['nom']) ?></option>
             <?php endforeach; ?>
           </select>
         </div>
         <div class="form-group"><label>Site principal</label>
-          <select class="form-control" id="uSite">
+          <select class="form-control" id="uSite" onchange="uAideSite()" aria-describedby="uSiteAide">
             <option value="">— Non assigné —</option>
             <?php foreach($sites_list as $s): ?>
-            <option value="<?= $s['id'] ?>"><?= h($s['nom']) ?></option>
+            <option value="<?= $s['id'] ?>" data-type="<?= h($s['type'] ?? '') ?>"><?= h($s['nom']) ?><?= ($s['type'] ?? '') === 'entrepot' ? ' (entrepôt)' : '' ?></option>
             <?php endforeach; ?>
           </select>
+          <div id="uSiteAide" style="display:none;font-size:12px;margin-top:4px;font-weight:600"></div>
         </div>
       </div>
       <div class="form-group"><label>Téléphone</label>
@@ -427,7 +443,7 @@ function resetUF(){
   ['uId','uPrenom','uNom','uEmail','uTel','uPwd'].forEach(i=>document.getElementById(i).value='');
   document.getElementById('uEmail').classList.remove('field-invalid');
   document.getElementById('uTel').classList.remove('field-invalid');
-  document.getElementById('uRole').selectedIndex=1; document.getElementById('uSite').value='';
+  document.getElementById('uRole').selectedIndex=1; document.getElementById('uSite').value=''; uAideSite();
   document.getElementById('mUAlert').innerHTML=''; document.getElementById('mUT').textContent='Nouvel utilisateur';
   document.getElementById('uPwdWrap').style.display='block';
   document.getElementById('uActifWrap').style.display='none';
@@ -435,6 +451,17 @@ function resetUF(){
   document.getElementById('uNotifMail').checked=true;
 }
 
+// Magasinier d'entrepôt : le site doit être un entrepôt (contrôlé aussi côté serveur).
+function uAideSite(){
+  const r = document.getElementById('uRole'), s = document.getElementById('uSite'), aide = document.getElementById('uSiteAide');
+  const mag = (r.selectedOptions[0] || {}).dataset?.slug === 'magasinier_entrepot';
+  if (!mag) { aide.style.display = 'none'; return; }
+  const ok = (s.selectedOptions[0] || {}).dataset?.type === 'entrepot';
+  aide.style.display = '';
+  aide.style.color = ok ? 'var(--success-d)' : 'var(--danger-d)';
+  aide.textContent = ok ? 'Rattaché à cet entrepôt : il en préparera les commandes.'
+                        : "Choisissez l'entrepôt : c'est lui qui rattache le magasinier à ses commandes.";
+}
 function editU(id){
   ap({action:'get',id}).then(d=>{
     if(!d.success){toast(d.message,'danger');return;}
@@ -443,6 +470,7 @@ function editU(id){
     document.getElementById('uId').value=r.id; document.getElementById('uPrenom').value=r.prenom;
     document.getElementById('uNom').value=r.nom; document.getElementById('uEmail').value=r.email;
     document.getElementById('uRole').value=r.role_id; document.getElementById('uSite').value=r.site_id||'';
+    uAideSite();
     document.getElementById('uTel').value=r.telephone||'';
     document.getElementById('uEmail').classList.remove('field-invalid');
     document.getElementById('uTel').classList.remove('field-invalid');

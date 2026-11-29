@@ -508,7 +508,10 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
      lignes du magasin ;
    - le **magasinier de l'entrepôt** (profil « Magasinier Entrepôt »,
      rattaché à son entrepôt) prépare les lignes de l'entrepôt et peut
-     choisir les bobines. Si l'entrepôt n'a pas de magasinier actif, le
+     choisir les bobines. Son site principal doit être l'entrepôt :
+     Admin → Utilisateurs refuse un autre site. En préparant, il voit le
+     stock de son entrepôt, avec une alerte si la quantité préparée le
+     dépasse. Comme le livreur et le coordinateur, il ne voit pas les prix. Si l'entrepôt n'a pas de magasinier actif, le
      gestionnaire les prépare ;
    - préparer, c'est indiquer la quantité qui partira (motif obligatoire si
      elle diffère). **Rien ne sort encore du stock.**
