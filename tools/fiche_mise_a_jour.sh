@@ -134,6 +134,19 @@ else
         echo '   ```'
     done
 fi
+# Réglages PHP modifiés entre les deux versions : à recopier, puis recharger PHP.
+if ! git diff --quiet "$A" "$C" -- docs/deploiement/php-stockapp.ini 2>/dev/null; then
+    echo
+    echo "## 3 bis. Réglages PHP modifiés"
+    echo
+    echo "Le fichier \`docs/deploiement/php-stockapp.ini\` a changé : le recopier, puis recharger PHP."
+    echo
+    echo '```bash'
+    echo 'cd /var/www/stockapp && for d in fpm cli; do sudo cp docs/deploiement/php-stockapp.ini /etc/php/8.3/$d/conf.d/90-stockapp.ini; done && sudo systemctl reload php8.3-fpm'
+    echo '```'
+    echo
+    echo "Contrôle : \`php -r 'echo ini_get(\"session.gc_maxlifetime\");'\` doit afficher \`32400\`."
+fi
 echo
 echo "## 4. Vérifications"
 echo

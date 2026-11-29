@@ -221,6 +221,8 @@ function liveRefresh(opts) {
     )).some(m => m.getClientRects().length > 0 && getComputedStyle(m).visibility !== 'hidden');
   }
   function zoneOccupee(z) {
+    // Action en cours d'envoi dans la zone (bouton aria-busy) : on attend.
+    if (z.querySelector('[aria-busy="true"]')) return true;
     const a = document.activeElement;
     if (a && z.contains(a) && (['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) || a.isContentEditable)) return true;
     const sel = window.getSelection && window.getSelection();

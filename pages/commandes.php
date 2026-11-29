@@ -455,6 +455,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $b = db_fetch_one("SELECT b.id, b.numero, b.type_code, b.statut, b.site_id, b.stock_systeme, b.films_restants, s.nom AS site_nom, s.type AS site_type
                            FROM op_bobines b LEFT JOIN sites s ON s.id = b.site_id WHERE UPPER(b.numero) = UPPER(?)", [$num]);
         if (!$b) json_response(false, "Bobine $num inconnue dans l'ERP.");
+        // Coordinateur (sortie diverse) : rien au-delà des bobines de son site.
+        if ($is_coord && !$peut_choisir_bob && (int)$b['site_id'] !== $site_force)
+            json_response(false, "Bobine {$b['numero']} : elle n'est pas sur votre site.");
         $res = cmdbob_actif() ? db_fetch_one(
             "SELECT c.numero_commande FROM commande_ligne_bobines clb JOIN commandes c ON c.id = clb.commande_id
              WHERE clb.bobine_id = ? AND clb.statut = 'assigne' ORDER BY clb.id DESC LIMIT 1", [(int)$b['id']]) : null;
@@ -3640,10 +3643,10 @@ async function rouvrirPreparation(id, num){
 }
 async function recupererCommande(id, num, btn){
   if (!confirm(`Confirmer que vous avez récupéré la commande ${num} ? Le stock des dépôts sera débité.`)) return;
-  if (btn) btn.disabled = true;
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }   // aria-busy : pas d'actualisation pendant l'envoi
   const d = await ap({action:'recuperer', cmd_id:id}).catch(() => ({success:false, message:'Envoi impossible : vérifiez la connexion, puis réessayez.'}));
   if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); }
-  else { if (btn) btn.disabled = false; toast(d.message,'danger'); }
+  else { if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); } toast(d.message,'danger'); }
 }
 let livrerCmdId = null, livFichier = null, livApercuUrl = null;
 function ouvrirLivrer(id, num){
@@ -4434,10 +4437,18 @@ document.addEventListener('keydown', e => {
     return;
   }
   const now = performance.now();
+  const enRafale = scanBuf.length > 0 && now - scanBufT <= 60;
   if (e.key === 'Enter') { if (scanBuf.length >= 6) { e.preventDefault(); scanTraiter(scanBuf); } scanBuf = ''; return; }
   if (e.key.length !== 1) return;
-  if (now - scanBufT > 60) scanBuf = '';
+  if (!enRafale) scanBuf = '';
   scanBuf += e.key; scanBufT = now;
+  // En pleine rafale, la frappe vient de la douchette : elle ne doit pas
+  // agir sur la case ou le bouton qui a le focus (l'espace d'« Format Auto »
+  // cochait la case, ou allumait la caméra).
+  if (enRafale) e.preventDefault();
+});
+document.addEventListener('keyup', e => {
+  if (e.key === ' ' && scanBuf.length > 1 && performance.now() - scanBufT <= 120) e.preventDefault();
 });
 // Appareil photo : lecteur intégré du navigateur (Android, Chrome) ou, à
 // défaut (iPhone), bibliothèque jsQR chargée à la première utilisation.
@@ -4446,6 +4457,8 @@ function scanJsQR(){
   return new Promise((ok, ko) => {
     const s = document.createElement('script');
     s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+    // Empreinte du fichier publié (version figée) : un fichier modifié est refusé.
+    s.integrity = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx'; s.crossOrigin = 'anonymous';
     s.onload = () => ok(window.jsQR); s.onerror = () => ko(new Error('jsQR'));
     document.head.appendChild(s);
   });

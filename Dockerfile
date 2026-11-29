@@ -41,6 +41,7 @@ RUN echo "variables_order = EGPCS" >> /usr/local/etc/php/php.ini \
     && echo "upload_max_filesize = 50M" >> /usr/local/etc/php/php.ini \
     && echo "post_max_size = 55M" >> /usr/local/etc/php/php.ini \
     && echo "memory_limit = 256M" >> /usr/local/etc/php/php.ini \
+    && echo "session.gc_maxlifetime = 32400" >> /usr/local/etc/php/php.ini \
     && echo "max_execution_time = 300" >> /usr/local/etc/php/php.ini \
     && echo "date.timezone = Africa/Abidjan" >> /usr/local/etc/php/php.ini
 

@@ -21,6 +21,12 @@ $_https = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
 if (session_status() === PHP_SESSION_NONE) {
     session_start([
         'cookie_lifetime' => SESSION_LIFETIME,
+        // Fichier de session gardé au moins aussi longtemps que le délai
+        // d'inactivité le plus long (8 h, livreur) : à 1 440 s par défaut,
+        // le ramasse-miettes de PHP l'effaçait après 24 min d'inactivité.
+        // Sur un serveur Debian/Ubuntu, c'est le cron sessionclean qui
+        // nettoie, d'après php.ini : cf. docs/deploiement/php-stockapp.ini.
+        'gc_maxlifetime'   => SESSION_LIFETIME + 3600,
         'cookie_httponly'  => true,
         'cookie_samesite'  => 'Lax',
         'cookie_secure'    => $_https,
