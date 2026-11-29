@@ -159,7 +159,8 @@ function rcp_statut_ligne(string $cmd_statut, array $l): array {
     if ($rec !== null && $rec < $liv)
         return [($liv < $dem ? 'Livré partiellement · ' : '') . ($rec === 0 ? 'Non reçu' : 'Reçu partiel'), '#b45309'];
     if ($liv < $dem)             return ['Livré partiellement', '#d97706'];
-    return in_array($cmd_statut, ['en_cours_livraison', 'livree_site'], true) ? ['En livraison', '#1d4ed8'] : ['Livré', '#15803d'];
+    if ($cmd_statut === 'livree_site') return ['À réceptionner', '#b45309'];   // livrée au site, pas encore réceptionnée
+    return $cmd_statut === 'en_cours_livraison' ? ['En livraison', '#1d4ed8'] : ['Livré', '#15803d'];
 }
 
 // ── Réception ligne par ligne ──────────────────────────────────

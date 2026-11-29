@@ -2482,7 +2482,13 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <option value="en_attente" <?= $f_statut==='en_attente'?'selected':'' ?>>⏳ En attente validation</option>
       <option value="modification_demandee" <?= $f_statut==='modification_demandee'?'selected':'' ?>>✏️ À corriger</option>
       <option value="en_attente_livraison" <?= $f_statut==='en_attente_livraison'?'selected':'' ?>>📋 <?= $lbl_prepa ?></option>
+      <?php if($flux_ok): ?>
+      <option value="prete_enlevement" <?= $f_statut==='prete_enlevement'?'selected':'' ?>>📦 Prête à enlever</option>
+      <?php endif; ?>
       <option value="en_cours_livraison" <?= $f_statut==='en_cours_livraison'?'selected':'' ?>>🚚 En livraison</option>
+      <?php if($flux_ok): ?>
+      <option value="livree_site" <?= $f_statut==='livree_site'?'selected':'' ?>>📥 À réceptionner (livrée)</option>
+      <?php endif; ?>
       <option value="recu" <?= $f_statut==='recu'?'selected':'' ?>>✅ Reçu</option>
       <option value="rejete" <?= $f_statut==='rejete'?'selected':'' ?>>❌ Rejeté</option>
     </select>
@@ -2553,6 +2559,9 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <?php endif; ?>
             <?php if($flux_ok && in_array($cmd['statut'], ['prete_enlevement','en_cours_livraison','livree_site'], true)): ?>
             <div style="font-size:11.5px;margin-top:4px;color:<?= $cmd['livreur_nom'] ? '#334155' : '#b45309' ?>;font-weight:600"><?= $cmd['livreur_nom'] ? 'Livreur : ' . h($cmd['livreur_nom']) : 'Livreur à désigner' ?></div>
+            <?php endif; ?>
+            <?php if($cmd['statut']==='livree_site'): ?>
+            <div style="font-size:11.5px;margin-top:4px;color:#b45309;font-weight:700">À réceptionner<?= !empty($cmd['livree_at']) ? ' · livrée le ' . date('d/m/Y à H:i', strtotime($cmd['livree_at'])) : '' ?></div>
             <?php endif; ?>
             <?php if($_a_accepter): ?>
             <div style="font-size:11.5px;margin-top:4px;color:#b45309;font-weight:700">À accepter par <?= h($cmd['site_source_nom'] ?? 'le site fournisseur') ?></div>

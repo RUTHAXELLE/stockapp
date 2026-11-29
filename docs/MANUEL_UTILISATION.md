@@ -539,7 +539,7 @@ opérationnels. Les unités possibles sont UNITÉ, CARTON, BOBINE et BOÎTE.
 | **À préparer** (« En préparation ») | Validée ; répartition et préparation des lignes (« Préparation : 2 / 3 lignes ») |
 | **Prête à enlever** | Toutes les lignes préparées ; livreur à désigner, puis à récupérer |
 | **En livraison** | Récupérée par le livreur ; dépôts débités |
-| **Livrée** | Livrée au site avec la photo du BL signé ; à réceptionner |
+| **Livrée** | Livrée au site avec la photo du BL signé. La liste affiche « À réceptionner » et l'heure de livraison jusqu'à la réception ; le filtre « À réceptionner » les regroupe |
 | **Reçu** | Réceptionnée par le site |
 | **Rejeté** / **Annulé** | Refusée, ou annulée avec motif |
 
