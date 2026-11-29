@@ -610,7 +610,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         }
         if (!$parts) json_response(false, 'Indiquez au moins un site et une quantité.');
         $total = array_sum($parts);
-        $creees = []; $reste = null;
+        $creees = []; $reste = null; $prete_sd = false;
         db_begin();
         try {
             $l = db_fetch_one("SELECT * FROM commande_lignes WHERE id=? FOR UPDATE", [$ligne_id]);
@@ -687,11 +687,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 db_query("UPDATE commandes SET statut='livre', notes_livraison=? WHERE id=?",
                     ["Entièrement servie par sorties diverses", (int)$cmd['id']]);
             // Ligne vidée, les autres déjà préparées : la commande est prête.
-            elseif ($flux_ok) cflux_verifier_prete((int)$cmd['id']);
+            elseif ($flux_ok) $prete_sd = cflux_verifier_prete((int)$cmd['id']);
             db_commit();
         } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
         json_response(true, (count($creees) > 1 ? 'Sorties diverses créées : ' : 'Sortie diverse créée : ') . implode(', ', $creees)
-            . '. Chaque site doit accepter.' . ($reste === 0 ? " La commande d'origine n'a plus rien à expédier." : ''));
+            . '. Chaque site doit accepter.' . ($reste === 0 ? " La commande d'origine n'a plus rien à expédier." : '')
+            . ($prete_sd ? ' La commande d\'origine est prête à enlever : désignez le livreur.' : ''),
+            ['prete' => $prete_sd]);
     }
 
     // ── Le site fournisseur accepte ou refuse une sortie diverse.
@@ -4020,7 +4022,8 @@ async function creerSortie(i,btn){
   btn.disabled=false;
   if(!d.success){ toast(d.message,'danger'); return; }
   toast(d.message,'success');
-  if(d.message.includes("plus rien à expédier")){ fermer('Livraison'); if(document.getElementById('modalPreparation')) fermer('Preparation'); setTimeout(()=>location.reload(),900); return; }
+  // Plus rien à expédier, ou commande devenue prête : la liste change (statut, boutons).
+  if(d.message.includes("plus rien à expédier") || (d.data && d.data.prete)){ fermer('Livraison'); if(document.getElementById('modalPreparation')) fermer('Preparation'); setTimeout(()=>location.reload(),900); return; }
   if (document.getElementById('modalPreparation') && document.getElementById('modalPreparation').style.display === 'flex') ouvrirPreparation(prepCmdId, prepCmdNum);
   else ouvrirLivraison(currentCmdId, document.getElementById('titleLivraison').textContent.replace(/^.*— /,''));
 }
