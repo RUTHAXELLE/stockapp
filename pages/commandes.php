@@ -2512,6 +2512,8 @@ include __DIR__ . '/../templates/header.php';
 .liv-cpt-l{display:block;margin-top:3px;font-size:13px;font-weight:600;color:var(--muted)}
 .liv-h{font-family:'Plus Jakarta Sans',sans-serif;font-size:15px;font-weight:700;color:var(--text);margin:0 0 12px}
 .liv-liste{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin:0 0 26px;padding:0}
+@keyframes livNouveau{from{box-shadow:0 0 0 3px var(--primary-d)}to{box-shadow:var(--shadow)}}
+.liv-carte.live-nouveau{animation:livNouveau 3s cubic-bezier(.25,1,.5,1)}
 .liv-carte{min-width:0;display:flex;flex-direction:column;gap:14px;padding:16px;background:var(--white);border:1.5px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
 .liv-tete{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;min-width:0}
 .liv-num{font-family:'Plus Jakarta Sans',sans-serif;font-size:14.5px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -2578,7 +2580,7 @@ include __DIR__ . '/../templates/header.php';
 .liv-hist-vide{padding:0 16px 14px;font-size:13.5px;color:var(--muted)}
 /* Téléphone : l'icône des compteurs cède sa place au libellé. */
 @media (max-width:480px){.liv-cpt{padding:12px 14px}.liv-cpt-ic{display:none}.liv-cpt-l{white-space:nowrap}}
-@media (prefers-reduced-motion:reduce){.liv-action,.liv-hist summary i{transition:none}.liv-action:active{transform:none}}
+@media (prefers-reduced-motion:reduce){.liv-action,.liv-hist summary i{transition:none}.liv-action:active{transform:none}.liv-carte.live-nouveau{animation:none;box-shadow:0 0 0 3px var(--primary-d)}}
 [data-theme="dark"] .liv-cpt-ic.livrer,[data-theme="dark"] .liv-etat.livrer{background:rgba(251,146,60,.16);color:#FDBA74}
 [data-theme="dark"] .liv-cpt-ic.recup,[data-theme="dark"] .liv-etat.recup{background:rgba(124,146,255,.18);color:#C7D2FE}
 [data-theme="dark"] .liv-etat.attente{background:rgba(251,191,36,.16);color:#FCD34D}
@@ -2626,7 +2628,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
         $num = h($c['numero_commande']);
         $depart = $c['depart'] ? implode(' · ', array_map('h', $c['depart'])) : 'Dépôt (voir le bon de livraison)';
         $items = $c['items']; $plus = max(0, count($items) - 4); ?>
-    <li class="liv-carte">
+    <li class="liv-carte" data-cle="<?= (int)$c['id'] ?>-<?= h($c['statut']) ?>">
       <div class="liv-tete">
         <span class="liv-num"><?= $num ?></span>
         <?php if ($a_livrer): ?>
@@ -2679,7 +2681,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <?php if ($a_livrer): ?>
       <button type="button" class="btn liv-action livrer" onclick="ouvrirLivrer(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-camera" aria-hidden="true"></i> Livrer (photo du BL)</button>
       <?php else: ?>
-      <button type="button" class="btn btn-primary liv-action" onclick="recupererCommande(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
+      <button type="button" class="btn btn-primary liv-action" onclick="recupererCommande(<?= (int)$c['id'] ?>,'<?= $num ?>',this)"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
       <?php endif; ?>
       <div class="liv-sec">
         <button type="button" class="btn btn-secondary" onclick="voirDetail(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-eye" aria-hidden="true"></i> Détail</button>
@@ -2690,7 +2692,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
   </ol>
   <?php endif; ?>
 
-  <details class="liv-hist">
+  <details class="liv-hist" id="livHist">
     <summary><span>Livrées sur 7 jours <span style="color:var(--muted);font-weight:600">(<?= count($liv_hist) ?>)</span></span> <i class="ph ph-caret-down" aria-hidden="true"></i></summary>
     <?php if (!$liv_hist): ?>
     <p class="liv-hist-vide">Aucune livraison ces 7 derniers jours.</p>
@@ -3187,8 +3189,8 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
     </div>
   </div>
 </div>
-<div id="modalLivrer" style="display:none;position:fixed;inset:0;background:rgba(6,3,58,.55);z-index:1000;align-items:center;justify-content:center;padding:20px">
-  <div style="background:white;border-radius:18px;padding:24px;width:460px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.25)">
+<div id="modalLivrer" style="display:none;position:fixed;inset:0;background:rgba(6,3,58,.55);z-index:1000;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto;overscroll-behavior:contain">
+  <div style="background:white;border-radius:18px;padding:22px;width:460px;max-width:100%;margin:auto 0;box-shadow:0 20px 60px rgba(0,0,0,.25)">
     <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;font-weight:800;color:var(--navy);margin-bottom:8px" id="titleLivrer">Livrer</h3>
     <div style="font-size:13px;color:var(--muted);margin-bottom:12px">Faites signer le bon de livraison par le site, puis prenez-le en photo.</div>
     <!-- Deux entrées : l'appareil photo (capture, images seulement : un accept
@@ -3497,10 +3499,12 @@ async function rouvrirPreparation(id, num){
   const d = await ap({action:'rouvrir_preparation', cmd_id:id});
   if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); } else toast(d.message,'danger');
 }
-async function recupererCommande(id, num){
+async function recupererCommande(id, num, btn){
   if (!confirm(`Confirmer que vous avez récupéré la commande ${num} ? Le stock des dépôts sera débité.`)) return;
-  const d = await ap({action:'recuperer', cmd_id:id});
-  if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); } else toast(d.message,'danger');
+  if (btn) btn.disabled = true;
+  const d = await ap({action:'recuperer', cmd_id:id}).catch(() => ({success:false, message:'Envoi impossible : vérifiez la connexion, puis réessayez.'}));
+  if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); }
+  else { if (btn) btn.disabled = false; toast(d.message,'danger'); }
 }
 let livrerCmdId = null, livFichier = null, livApercuUrl = null;
 function ouvrirLivrer(id, num){

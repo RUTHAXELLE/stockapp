@@ -528,6 +528,20 @@ $unread = count($notifs);
        localStorage, indépendamment de la largeur de fenêtre. Piloté par
        --sidebar-w plutôt que par une largeur dupliquée : .sidebar et
        .main-wrap la consomment déjà toutes les deux. */
+    /* .sidebar-toggle est redéfini plus bas que le @media (max-width:900px)
+       qui le masquait : à largeur égale de spécificité, la règle la plus
+       tardive gagnait et le bouton restait affiché par-dessus la barre du
+       haut sur téléphone. */
+    @media (max-width: 900px) { .sidebar-toggle { display: none !important; } }
+    /* Téléphone : la pastille utilisateur se réduit à l'avatar, sinon les
+       actions passaient à la ligne et recouvraient le titre de la page. */
+    @media (max-width: 560px) {
+      .topbar { padding: 0 12px; gap: 8px; }
+      .topbar-actions { flex-wrap: nowrap; gap: 6px; }
+      .topbar-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #user-chip { padding: 4px !important; gap: 0 !important; }
+      #user-chip > div:nth-child(2), #user-chip-caret { display: none !important; }
+    }
     html.sidebar-collapsed { --sidebar-w: 68px; }
     html.sidebar-collapsed .sidebar .brand-text,
     html.sidebar-collapsed .sidebar .nav-section,

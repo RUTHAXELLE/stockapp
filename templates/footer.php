@@ -235,6 +235,8 @@ function liveRefresh(opts) {
   function empreinte(el) {
     const c = el.cloneNode(true);
     c.querySelectorAll('.pg-nav').forEach(n => n.remove());
+    // Une section dépliée par l'utilisateur n'est pas un changement de données.
+    c.querySelectorAll('details').forEach(d => d.removeAttribute('open'));
     c.querySelectorAll('.pg-hors-page, .live-nouveau').forEach(n => {
       n.classList.remove('pg-hors-page', 'live-nouveau');
       if (!n.classList.length) n.removeAttribute('class');
@@ -269,13 +271,16 @@ function liveRefresh(opts) {
           z.querySelectorAll('[data-paginer]').forEach(t => { if (t._pgNav && !z.contains(t._pgNav)) t._pgNav.remove(); });
           // Position de défilement des listes et lignes déjà connues.
           const defil = Array.from(z.querySelectorAll('.table-wrap')).map(w => w.scrollTop);
-          const cles  = new Set(Array.from(z.querySelectorAll('tr[data-cle]')).map(r => r.dataset.cle));
+          const cles  = new Set(Array.from(z.querySelectorAll('[data-cle]')).map(r => r.dataset.cle));
+          // Sections dépliées (<details id>) : elles restent dépliées.
+          const ouverts = new Set(Array.from(z.querySelectorAll('details[id][open]')).map(d => d.id));
           const importe = document.importNode(neuf, true);
           importe.querySelectorAll('[data-paginer]').forEach((t, i) => { if (pages[i] > 1) t._pgKeep = pages[i]; });
           z.replaceWith(importe);
           if (window.ajusterLignesVisibles) window.ajusterLignesVisibles(importe);
           importe.querySelectorAll('.table-wrap').forEach((w, i) => { if (defil[i]) w.scrollTop = defil[i]; });
-          if (cles.size) importe.querySelectorAll('tr[data-cle]').forEach(r => { if (!cles.has(r.dataset.cle)) r.classList.add('live-nouveau'); });
+          ouverts.forEach(id => { const d = importe.querySelector(`details[id="${CSS.escape(id)}"]`); if (d) d.open = true; });
+          if (cles.size) importe.querySelectorAll('[data-cle]').forEach(r => { if (!cles.has(r.dataset.cle)) r.classList.add('live-nouveau'); });
         });
       })
       .catch(() => {})
