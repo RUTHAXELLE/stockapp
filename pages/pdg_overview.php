@@ -2170,7 +2170,7 @@ function openFilmsModal() {
                 if (idx>=0 && idx<filmsLabels.length) {
                     const d=filmsDetail[idx]||[];
                     let html=`<div style="font-weight:700;color:#06033A;margin-bottom:6px">${filmsLabels[idx]}</div>`;
-                    d.forEach(s=>{html+=`<div style="display:flex;justify-content:space-between;gap:16px"><span>${s.site}</span><span style="font-weight:700">${fmtN(s.films)}</span></div>`;});
+                    d.forEach(s=>{html+=`<div style="display:flex;justify-content:space-between;gap:16px"><span>${echapper(s.site)}</span><span style="font-weight:700">${fmtN(s.films)}</span></div>`;});
                     if(!d.length) html+=`<div style="color:#5a6678">Aucune donnée</div>`;
                     showTip(e, html);
                 } else hideTip();
@@ -2196,7 +2196,7 @@ function openPmmaModal() {
                     d.forEach(s=>{
                         const low=s.qty<s.seuil;
                         html+=`<div style="display:flex;justify-content:space-between;gap:14px;color:${low?'#dc2626':'#374151'}">
-                            <span>${s.site||'—'}</span><span style="font-weight:700">${fmtN(s.qty)}</span></div>`;
+                            <span>${echapper(s.site||'—')}</span><span style="font-weight:700">${fmtN(s.qty)}</span></div>`;
                     });
                     if(pmmaBas[idx]>0) html+=`<div style="margin-top:5px;color:#dc2626;font-size:12px;font-weight:600">⚠ ${pmmaBas[idx]} site(s) stock bas</div>`;
                     showTip(e, html);

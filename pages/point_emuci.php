@@ -411,7 +411,7 @@ async function submitCorrection(){
       closeCorrection();
       setTimeout(()=>location.reload(), 800);
     } else {
-      document.getElementById('mCorrAlert').innerHTML=`<div style="color:red;font-size:13px">${d.message}</div>`;
+      document.getElementById('mCorrAlert').innerHTML=`<div style="color:red;font-size:13px">${echapper(d.message)}</div>`;
     }
   } catch(e) {
     document.getElementById('mCorrAlert').innerHTML='<div style="color:red;font-size:13px">Erreur réseau.</div>';

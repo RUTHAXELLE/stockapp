@@ -519,6 +519,7 @@ Pour revenir ensuite à la branche : `sudo git checkout vps-mysql`.
 | `deploy.sh` | Installation et mises à jour (sauvegarde, schéma, droits, rechargement) |
 | `sql/installer_schema_mysql.sh` | Schéma complet sur base vide + suppression des données de démonstration |
 | `tools/creer_superadmin.php` | Création du premier compte (ligne de commande uniquement) |
+| `tools/scan_saisies.php` | Recherche, en lecture seule, de saisies ressemblant à du code HTML/JavaScript : `sudo -u www-data php tools/scan_saisies.php` |
 | `docs/deploiement/nginx-stockapp.conf` | Site Nginx |
 | `docs/deploiement/apache-stockapp.conf` | Site Apache (variante) |
 | `docs/deploiement/php-stockapp.ini` | Réglages PHP |

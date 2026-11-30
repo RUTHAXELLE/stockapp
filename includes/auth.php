@@ -283,7 +283,7 @@ function send_reset_email(string $to, string $prenom, string $link): void {
         require_once __DIR__ . '/notifications.php';
     }
     $subject = '[' . APP_NAME . '] Réinitialisation de votre mot de passe';
-    $body    = "Bonjour $prenom,<br><br>"
+    $body    = "Bonjour " . htmlspecialchars($prenom, ENT_QUOTES, 'UTF-8') . ",<br><br>"
              . "Vous avez demandé la réinitialisation de votre mot de passe.<br>"
              . "Cliquez sur le lien ci-dessous (valable 1 heure) :<br><br>"
              . "<a href='$link'>$link</a><br><br>"

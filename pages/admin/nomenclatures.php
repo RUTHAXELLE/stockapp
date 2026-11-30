@@ -277,11 +277,11 @@ function viewN(id){
     const liens=r.liens.map(l=>`
       <div class="lien-item">
         <span class="lien-badge">${l.code}</span>
-        <span style="flex:1;font-size:13px">${l.libelle}</span>
+        <span style="flex:1;font-size:13px">${echapper(l.libelle)}</span>
         <span style="font-size:12px;font-weight:700;color:var(--muted)">× ${l.quantite}</span>
         ${CAN_UPDATE?`<button class="btn btn-danger btn-sm" onclick="delLien(${l.id},${r.id})">✕</button>`:''}
       </div>`).join('');
-    const opts=NOMS_LIST.filter(n=>n.id!=r.id).map(n=>`<option value="${n.id}">${n.code} — ${n.libelle}</option>`).join('');
+    const opts=NOMS_LIST.filter(n=>n.id!=r.id).map(n=>`<option value="${n.id}">${echapper(n.code)} — ${echapper(n.libelle)}</option>`).join('');
     const addForm=CAN_UPDATE?`
       <div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
         <select id="lEnfant" class="form-control" style="flex:2"><option value="">Choisir un composant…</option>${opts}</select>

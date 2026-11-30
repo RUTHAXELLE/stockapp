@@ -215,7 +215,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
                 [$bobine_id,'sortie',-$qte,$stock_avant,$stock_apres,"Consommation du $date_conso",$conso_id,$user['id']]);
             audit_log($user['id'],'UPDATE','operations',$bobine_id,"Consommation {$bob['numero']}: -$qte (stock: $stock_avant -> $stock_apres)");
             db_commit();
-            $msg = "Consommation enregistrée. Stock restant : <strong>$stock_apres</strong> films.";
+            $msg = "Consommation enregistrée. Stock restant : $stock_apres films.";
             if ($stock_apres === 0) $msg .= " Bobine épuisée !";
             json_response(true, $msg, ['stock_apres'=>$stock_apres,'statut'=>$nouveau_statut]);
         } catch(Exception $e){ db_rollback(); json_response(false,'Erreur: '.$e->getMessage()); }
@@ -1554,8 +1554,8 @@ async function viewBobine(id){
   const barColor=pct>50?'#27ae60':pct>20?'#f39c12':'#e74c3c';
   let html=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;font-size:13px">
     <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Numéro</div><strong style="font-family:monospace;font-size:15px">${b.numero}</strong></div>
-    <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Format · Version</div><strong>${b.tb_format||b.type_code}</strong>${b.tb_version?' · '+b.tb_version:''}</div>
-    <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Site</div><strong>${b.site_nom||'Non affectée'}</strong></div>
+    <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Format · Version</div><strong>${echapper(b.tb_format||b.type_code)}</strong>${b.tb_version?' · '+echapper(b.tb_version):''}</div>
+    <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Site</div><strong>${echapper(b.site_nom||'Non affectée')}</strong></div>
     <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Statut</div>${statuts[b.statut]||b.statut}</div>
   </div>
   <div style="background:#f8fafc;padding:14px;border-radius:10px;margin-bottom:16px">
@@ -1588,7 +1588,7 @@ async function viewBobine(id){
         <td style="padding:6px 10px;text-align:right;color:#e74c3c;font-weight:700">-${c.quantite}</td>
         <td style="padding:6px 10px;text-align:right;color:#94a3b8">${c.stock_avant}</td>
         <td style="padding:6px 10px;text-align:right;font-weight:600">${c.stock_apres}</td>
-        <td style="padding:6px 10px;color:#94a3b8">${c.agent||'—'}</td>
+        <td style="padding:6px 10px;color:#94a3b8">${echapper(c.agent||'—')}</td>
       </tr>`;
     });
     html+=`</tbody></table></div>`;

@@ -3525,7 +3525,7 @@ function updatePreview(engins,plaques,moy){
   ].map(([i,v,l])=>`<div class="pp-stat"><div class="psv">${v}</div><div class="psl">${i} ${l}</div></div>`).join('');
   const detail=TYPES_V.map(tv=>{
     const n=parseInt(document.getElementById('nb-'+tv.code)?.value||0);
-    return n>0?`<div class="pp-row"><span>• ${tv.libelle}</span><span>${n}</span></div>`:'';
+    return n>0?`<div class="pp-row"><span>• ${escEndo(tv.libelle)}</span><span>${n}</span></div>`:'';
   }).join('');
   document.getElementById('prev-detail').innerHTML=detail;
   document.getElementById('prev-engins').textContent=engins;
@@ -3798,7 +3798,7 @@ async function viewPoint(id){
     <!-- En-tête -->
     <div style="background:linear-gradient(135deg,#0a1628,#163566);border-radius:14px;padding:20px 24px;margin-bottom:20px;color:white">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px">
-        <div style="font-family:'Montserrat',sans-serif;font-size:18px;font-weight:900">${p.site_nom}</div>
+        <div style="font-family:'Montserrat',sans-serif;font-size:18px;font-weight:900">${escEndo(p.site_nom)}</div>
         <span style="padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;background:${sc.bg};color:${sc.col}">${sc.icon} ${sc.lbl}</span>
       </div>
       <div style="font-size:12px;opacity:.6;margin-bottom:16px">${typeLbl[p.type_point]||p.type_point} · ${dateStr}</div>

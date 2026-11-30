@@ -4070,7 +4070,7 @@ function onTypeChange(){
     sel.innerHTML+=`<option value="${a.id||''}"
       data-type="${type}"
       data-libelle="${lib.replace(/"/g,'&quot;')}"
-      data-unite="${a.unite||'unité'}"
+      data-unite="${escB(a.unite||'unité')}"
       data-prix="${a.prix_unitaire||0}"
       data-stock="${a.stock_global||0}"
       data-derniere="${a.derniere||0}"
@@ -4095,7 +4095,7 @@ function onArticleChange(){
     const conso=parseInt(opt.dataset.conso)||0;
     const ctx=document.getElementById('infoContexte');
     ctx.style.display='block';
-    ctx.innerHTML=`<strong>${opt.dataset.libelle||''}</strong> &nbsp;|&nbsp;
+    ctx.innerHTML=`<strong>${escB(opt.dataset.libelle||'')}</strong> &nbsp;|&nbsp;
       Cmd précédente : <strong>${derniere ?? 0}</strong> &nbsp;|&nbsp;
       Stock site actuel : <strong>${stockSite}</strong> &nbsp;|&nbsp;
       Conso hebdo moy. : <strong>${conso}</strong>`;

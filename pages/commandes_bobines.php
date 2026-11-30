@@ -711,11 +711,11 @@ async function voirDetailCommande(cmdId, numCmd){
         <div style="font-size:12px;color:var(--muted);font-weight:600">Bobines affectées</div>
       </div>
       <div style="text-align:center;padding:11px;background:var(--tertiary);border-radius:10px">
-        <div style="font-size:13px;font-weight:700;color:var(--navy)">${cmd.site_nom}</div>
+        <div style="font-size:13px;font-weight:700;color:var(--navy)">${echapper(cmd.site_nom)}</div>
         <div style="font-size:12px;color:var(--muted);font-weight:600">Site</div>
       </div>
       <div style="text-align:center;padding:11px;background:var(--tertiary);border-radius:10px">
-        <div style="font-size:13px;font-weight:700;color:var(--navy)">${cmd.gsb_nom||'—'}</div>
+        <div style="font-size:13px;font-weight:700;color:var(--navy)">${echapper(cmd.gsb_nom||'—')}</div>
         <div style="font-size:12px;color:var(--muted);font-weight:600">Préparé par</div>
       </div>
     </div>
@@ -755,7 +755,7 @@ async function voirDetailCommande(cmdId, numCmd){
   html+='</tbody></table></div>';
   if(cmd.notes){
     html+=`<div style="margin-top:12px;font-size:12.5px;color:var(--muted);background:var(--tertiary);padding:10px 12px;border-radius:8px">
-      📝 ${cmd.notes}</div>`;
+      📝 ${echapper(cmd.notes)}</div>`;
   }
   document.getElementById('dcBody').innerHTML=html;
 }

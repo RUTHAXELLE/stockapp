@@ -90,8 +90,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             ) : [];
             $article = $rec['conso_lib'] ?? $rec['equip_num'] ?? 'Article inconnu';
             $titre   = "⚠️ Litige réception — {$rec['site_nom']} : $article";
-            $msg     = "Le coordinateur du site <strong>{$rec['site_nom']}</strong> a signalé un litige sur la réception de <strong>$article</strong>.<br><br>"
-                     . "<strong>Motif :</strong> $notes<br><br>"
+            $msg     = "Le coordinateur du site {$rec['site_nom']} a signalé un litige sur la réception de « $article ».\n\n"
+                     . "Motif : $notes\n\n"
                      . "Veuillez traiter ce litige et renvoyer la commande si nécessaire.";
 
             foreach ($gestionnaires as $g) {

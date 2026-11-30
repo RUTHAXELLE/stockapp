@@ -804,7 +804,7 @@ async function envoyerModalMotif(){
   }
   btn.disabled = false;
   if(d.success){ toast(d.message); setTimeout(()=>location.reload(), 800); }
-  else alertEl.innerHTML = `<div style="background:#fdf0ef;color:#c0392b;padding:8px 12px;border-radius:8px;font-size:12.5px;margin-bottom:10px">${d.message}</div>`;
+  else alertEl.innerHTML = `<div style="background:#fdf0ef;color:#c0392b;padding:8px 12px;border-radius:8px;font-size:12.5px;margin-bottom:10px">${echapper(d.message)}</div>`;
 }
 async function autoriserModif(correctionId){
   if(!confirm('Autoriser la modification de cette ligne par le site ?')) return;
@@ -830,7 +830,7 @@ async function envoyerReponseModif(){
   const d = await ap({action:'repondre_modif', correction_id:repModifCorrId, valeur_finale:valeur, reponse});
   btn.disabled = false; btn.textContent = 'Confirmer la correction';
   if(d.success){ toast(d.message); setTimeout(()=>location.reload(), 800); }
-  else alertEl.innerHTML = `<div style="background:#fdf0ef;color:#c0392b;padding:8px 12px;border-radius:8px;font-size:12.5px;margin-bottom:10px">${d.message}</div>`;
+  else alertEl.innerHTML = `<div style="background:#fdf0ef;color:#c0392b;padding:8px 12px;border-radius:8px;font-size:12.5px;margin-bottom:10px">${echapper(d.message)}</div>`;
 }
 
 async function sauverTout(){
@@ -855,7 +855,7 @@ async function sauverTout(){
       if(btnEl) btnEl.style.display='none';
     });
     toast(d.message);
-    document.getElementById('alertZone').innerHTML=`<div style="background:#eafaf1;padding:10px 16px;border-radius:8px;font-size:13px;color:#1e8449;margin-bottom:12px"><i class="ph ph-check-circle" aria-hidden="true"></i> ${d.message}</div>`;
+    document.getElementById('alertZone').innerHTML=`<div style="background:#eafaf1;padding:10px 16px;border-radius:8px;font-size:13px;color:#1e8449;margin-bottom:12px"><i class="ph ph-check-circle" aria-hidden="true"></i> ${echapper(d.message)}</div>`;
   } else toast('Erreur : '+d.message,'error');
 }
 
@@ -930,7 +930,7 @@ async function annulerInventaire(){
   if(!motif) return;
   const d = await ap({action:'annuler', motif});
   if(d.success){toast(d.message);setTimeout(()=>location.reload(),1200);}
-  else{document.getElementById('alertZone').innerHTML=`<div style="background:#fdf0ef;padding:10px 16px;border-radius:8px;font-size:13px;color:#c0392b;margin-bottom:12px"><i class="ph ph-x-circle" aria-hidden="true"></i> ${d.message}</div>`;}
+  else{document.getElementById('alertZone').innerHTML=`<div style="background:#fdf0ef;padding:10px 16px;border-radius:8px;font-size:13px;color:#c0392b;margin-bottom:12px"><i class="ph ph-x-circle" aria-hidden="true"></i> ${echapper(d.message)}</div>`;}
 }
 
 async function confirmerValidation(){
@@ -940,7 +940,7 @@ async function confirmerValidation(){
   document.getElementById('modalRecapValidation').style.display='none';
   btn.disabled = false; btn.textContent = "✅ Oui, valider l'inventaire";
   if(d.success){toast(d.message);setTimeout(()=>location.href='inventaire_rivets.php',1500);}
-  else{document.getElementById('alertZone').innerHTML=`<div style="background:#fdf0ef;padding:10px 16px;border-radius:8px;font-size:13px;color:#c0392b;margin-bottom:12px"><i class="ph ph-x-circle" aria-hidden="true"></i> ${d.message}</div>`;}
+  else{document.getElementById('alertZone').innerHTML=`<div style="background:#fdf0ef;padding:10px 16px;border-radius:8px;font-size:13px;color:#c0392b;margin-bottom:12px"><i class="ph ph-x-circle" aria-hidden="true"></i> ${echapper(d.message)}</div>`;}
 }
 
 function updateStats(){

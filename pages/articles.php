@@ -477,7 +477,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             // Alerte stock bas
             if ($new_stock <= $article['seuil_alerte']) {
                 notif_create('stock_bas', "⚠️ Stock bas — {$article['libelle']}",
-                    "Stock restant : <strong>$new_stock {$article['unite']}(s)</strong> (seuil : {$article['seuil_alerte']}).",
+                    "Stock restant : $new_stock {$article['unite']}(s) (seuil : {$article['seuil_alerte']}).",
                     null, '/pages/articles.php', false);
             }
             audit_log($user['id'], 'CREATE', 'articles', $article_id,
@@ -1385,24 +1385,24 @@ function viewArticle(id){
     document.getElementById('adT').textContent=r.code+' — '+r.libelle;
     const sites=r.stock_par_site.map(s=>`
       <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
-        <span>${s.site_nom}</span><strong>${s.quantite} ${r.unite}</strong>
+        <span>${echapper(s.site_nom)}</span><strong>${s.quantite} ${echapper(r.unite)}</strong>
       </div>`).join('')||'<p style="color:var(--muted);font-size:13px">Aucun stock par site.</p>';
     const recs=r.receptions.map(rc=>`
       <div style="padding:7px 0;border-bottom:1px solid var(--border);font-size:12.5px;display:flex;gap:10px">
         <span class="flux-badge reception">+${rc.quantite}</span>
-        <div>${rc.date_reception} · ${rc.fournisseur||'—'}</div>
+        <div>${echapper(rc.date_reception)} · ${echapper(rc.fournisseur||'—')}</div>
       </div>`).join('')||'<p style="color:var(--muted);font-size:13px">Aucune réception.</p>';
     const dists=r.distributions.map(dl=>`
       <div style="padding:7px 0;border-bottom:1px solid var(--border);font-size:12.5px;display:flex;gap:10px">
         <span class="flux-badge distribution">-${dl.quantite}</span>
-        <div>${dl.date_livraison} → ${dl.site}</div>
+        <div>${echapper(dl.date_livraison)} → ${echapper(dl.site)}</div>
       </div>`).join('')||'<p style="color:var(--muted);font-size:13px">Aucune distribution.</p>';
     document.getElementById('adB').innerHTML=`
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px 18px;margin-bottom:20px">
-        ${[['Code',r.code],['Unité',r.unite],['Type',r.type_article||'—'],
-           ['Stock central (magasin + entrepôt)','<strong style="font-size:20px;font-family:\'Plus Jakarta Sans\',sans-serif;color:var(--navy)">'+r.stock_global+' '+r.unite+'</strong>'],
+        ${[['Code',echapper(r.code)],['Unité',echapper(r.unite)],['Type',echapper(r.type_article||'—')],
+           ['Stock central (magasin + entrepôt)','<strong style="font-size:20px;font-family:\'Plus Jakarta Sans\',sans-serif;color:var(--navy)">'+r.stock_global+' '+echapper(r.unite)+'</strong>'],
            ['Prix unitaire',r.prix_unitaire>0?r.prix_unitaire.toLocaleString('fr-FR')+' FCFA':'—'],
-           ['Seuil alerte',r.seuil_alerte]
+           ['Seuil alerte',echapper(r.seuil_alerte)]
           ].map(([l,v])=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)">
             <div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px">${l}</div>
             <div style="font-size:13.5px">${v}</div></div>`).join('')}
