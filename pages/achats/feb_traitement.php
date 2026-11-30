@@ -620,7 +620,7 @@ include __DIR__ . '/../../templates/header.php';
                     "stock_magasin"=>(int)$l["stock_magasin"], "arbitrage"=>$l["arbitrage"],
                     "couverte"=>$couverte, "partiel_ok"=>$partiel_ok,
                     "stock_site"=>(int)$l["stock_site"], "transfert"=>$transfert,
-                  ], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                  ], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
             Arbitrer
           </button>
           <?php else: ?>—<?php endif; ?>
@@ -720,7 +720,7 @@ include __DIR__ . '/../../templates/header.php';
                       "id"=>(int)$o["id"], "lot"=>$lot["lot"], "fournisseur_id"=>$o["fournisseur_id"],
                       "delai_annonce"=>$o["delai_annonce"], "conditions_paiement"=>$o["conditions_paiement"],
                       "montant_ttc"=>(int)$o["montant_ttc"], "prix_initial"=>$o["prix_initial"], "observation"=>$o["observation"],
-                    ], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                    ], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
               <i class="ph ph-pencil-simple" aria-hidden="true"></i>
             </button>
             <button type="button" class="btn btn-secondary btn-sm"
@@ -738,7 +738,7 @@ include __DIR__ . '/../../templates/header.php';
   <?php if ($editable): ?>
   <div style="padding:14px 18px">
     <button type="button" class="btn btn-secondary btn-sm" <?= count($offres) >= 3 ? 'disabled title="Trois offres au maximum par lot."' : '' ?>
-            onclick='febOuvrirOffre(null, <?= json_encode($lot['lot'], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+            onclick='febOuvrirOffre(null, <?= json_encode($lot['lot'], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
       <i class="ph ph-plus" aria-hidden="true"></i> Ajouter une offre
     </button>
   </div>

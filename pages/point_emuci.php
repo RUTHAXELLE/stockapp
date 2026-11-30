@@ -294,7 +294,7 @@ include __DIR__ . '/../templates/header.php';
           </span>
         <?php elseif ($r['corrected'] !== null): ?>
           <span class="corr-badge" title="<?= h($r['motif']) ?> — <?= h($r['corrected_by']) ?>"
-                onclick="showMotif(<?= $r['pj_id'] ?>, '<?= h(addslashes($r['motif'])) ?>', '<?= h(addslashes($r['corrected_by'] ?? '')) ?>', '<?= h($r['corrected_at']) ?>')">
+                onclick="showMotif(<?= $r['pj_id'] ?>, <?= js_str($r['motif']) ?>, <?= js_str($r['corrected_by'] ?? '') ?>, <?= js_str($r['corrected_at']) ?>)">
             <?= $r['corrected'] ?> <i class="ph ph-pencil-simple" aria-hidden="true"></i>
           </span>
         <?php else: ?>
@@ -313,7 +313,7 @@ include __DIR__ . '/../templates/header.php';
           </button>
           <button class="btn-annul" onclick="refuserContestation(<?= $r['demande']['id'] ?>,<?= $r['site_id'] ?>)" title="Refuser, garder ma valeur"><i class="ph ph-x" aria-hidden="true"></i></button>
         <?php else: ?>
-          <button class="btn-correct" onclick="openCorrection(<?= $r['pj_id'] ?>,<?= $r['site_id'] ?>,<?= $r['effective'] ?? 0 ?>,'<?= h(addslashes($r['site_nom'])) ?>')">
+          <button class="btn-correct" onclick="openCorrection(<?= $r['pj_id'] ?>,<?= $r['site_id'] ?>,<?= $r['effective'] ?? 0 ?>,<?= js_str($r['site_nom']) ?>)">
             <i class="ph ph-pencil-simple" aria-hidden="true"></i> Demander correction
           </button>
           <?php if ($r['corrected'] !== null): ?>

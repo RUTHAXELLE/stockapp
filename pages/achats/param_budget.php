@@ -451,7 +451,7 @@ function ach_pb_render_zone(array $grouped, bool $can_edit, bool $can_valider, b
             $famille_pct = $l['enveloppe'] !== null && $l['enveloppe'] > 0 ? min(100, round($l['total_engage'] / $l['enveloppe'] * 100)) : null;
             $fill_color = $famille_pct === null ? '#94a3b8' : ($famille_pct >= 100 ? '#dc2626' : ($famille_pct >= 80 ? '#d97706' : '#16a34a'));
           ?>
-          <tr class="drill-row" onclick='pbDrillDown(<?= (int)$l['departement_id'] ?>, <?= (int)$l['famille_id'] ?>, <?= $exercice ?>, <?= json_encode($l['famille_libelle'], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+          <tr class="drill-row" onclick='pbDrillDown(<?= (int)$l['departement_id'] ?>, <?= (int)$l['famille_id'] ?>, <?= $exercice ?>, <?= json_encode($l['famille_libelle'], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
             <td style="font-weight:700;color:var(--navy)"><?= h($l['famille_libelle'] ?? '—') ?></td>
             <td style="font-family:monospace"><?= h($l['compte_comptable'] ?: '—') ?></td>
             <td><?= $l['enveloppe'] !== null ? h(number_format((float)$l['enveloppe'], 0, ',', ' ')) : '<span style="color:var(--muted)">Non plafonnée</span>' ?></td>
@@ -469,7 +469,7 @@ function ach_pb_render_zone(array $grouped, bool $can_edit, bool $can_valider, b
             <?php if ($can_edit && $dept_editable): ?>
             <td onclick="event.stopPropagation()" style="display:flex;gap:8px">
               <button type="button" class="btn btn-secondary btn-sm" aria-label="Modifier <?= h($l['famille_libelle'] ?? '') ?>"
-                      onclick='achOpenEdit(<?= json_encode($l, JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                      onclick='achOpenEdit(<?= json_encode($l, JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
                 <i class="ph ph-pencil-simple" aria-hidden="true"></i>
               </button>
               <button type="button" class="btn btn-secondary btn-sm" aria-label="<?= $l['actif'] ? 'Désactiver' : 'Réactiver' ?>"

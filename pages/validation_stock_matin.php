@@ -1483,7 +1483,7 @@ $statut_colors = [
     <?php endif; ?>
     <div style="display:flex;gap:10px;margin-bottom:<?= !empty($coord_reajust_details) ? '0' : '0' ?>px">
       <button class="detail-btn"
-        onclick="voirDetails(<?= $coord_validation['site_id'] ?>,'<?= h($coord_validation['site_nom']) ?>',<?= (int)$coord_validation['nb_ecarts'] ?>,<?= htmlspecialchars(json_encode($coord_validation['details_ecarts']??'[]'),ENT_QUOTES) ?>,'<?= h($coord_validation['statut']) ?>','<?= h($coord_validation['commentaire']??'') ?>','<?= h($coord_validation['gsb_nom']??'Auto') ?>','<?= h(fmt_datetime($coord_validation['gsb_at'])) ?>','<?= h($coord_validation['date_validation']) ?>')">
+        onclick="voirDetails(<?= $coord_validation['site_id'] ?>,<?= js_str($coord_validation['site_nom']) ?>,<?= (int)$coord_validation['nb_ecarts'] ?>,<?= htmlspecialchars(json_encode($coord_validation['details_ecarts']??'[]'),ENT_QUOTES) ?>,<?= js_str($coord_validation['statut']) ?>,<?= js_str($coord_validation['commentaire']??'') ?>,<?= js_str($coord_validation['gsb_nom']??'Auto') ?>,<?= js_str(fmt_datetime($coord_validation['gsb_at'])) ?>,<?= js_str($coord_validation['date_validation']) ?>)">
         <i class="ph-duotone ph-eye"></i> Voir le détail des bobines
       </button>
     </div>
@@ -1581,7 +1581,7 @@ $nb_total_bobines = count($coord_reajust_details);
   </div>
   <?php if(!$all_done && !empty($bobines_a_corriger)): ?>
   <div style="display:flex;justify-content:flex-end">
-    <button onclick="soumettreCorrectionsCoord(<?= (int)$coord_validation['site_id'] ?>,'<?= h($coord_validation['date_validation']) ?>',<?= count($coord_reajust_details) ?>)"
+    <button onclick="soumettreCorrectionsCoord(<?= (int)$coord_validation['site_id'] ?>,<?= js_str($coord_validation['date_validation']) ?>,<?= count($coord_reajust_details) ?>)"
             style="background:#1B75BC;color:white;border:none;padding:11px 26px;border-radius:10px;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:8px">
       <i class="ph-duotone ph-paper-plane-tilt"></i> Soumettre mes corrections
     </button>
@@ -1680,12 +1680,12 @@ $nb_total_bobines = count($coord_reajust_details);
         <span style="color:<?= $att_couleurs[$att['code']] ?? '#64748B' ?>;font-size:12px;margin-left:8px"><?= h($att['libelle']) ?></span>
       </div>
       <?php if($att['code'] === 'import'): ?>
-      <button onclick="validerSansImport(<?= (int)$s['id'] ?>,'<?= h($f_date) ?>','<?= addslashes(h($s['nom'])) ?>')"
+      <button onclick="validerSansImport(<?= (int)$s['id'] ?>,<?= js_str($f_date) ?>,<?= js_str($s['nom']) ?>)"
               style="background:#92400E;color:white;border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">
         Valider quand même
       </button>
       <?php elseif($att['code'] === 'relancer'): ?>
-      <button onclick="relancerComparaison(<?= (int)$s['id'] ?>,'<?= addslashes(h($s['nom'])) ?>')"
+      <button onclick="relancerComparaison(<?= (int)$s['id'] ?>,<?= js_str($s['nom']) ?>)"
               style="background:#047857;color:white;border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">
         Relancer la comparaison
       </button>
@@ -1734,7 +1734,7 @@ $nb_total_bobines = count($coord_reajust_details);
       <td class="tc">
         <div class="vsm-actions">
           <button class="btn-traiter" data-site-id="<?= $s['id'] ?>"
-                  onclick="verifierSite(<?= $s['id'] ?>,'<?= h($s['nom']) ?>')">
+                  onclick="verifierSite(<?= $s['id'] ?>,<?= js_str($s['nom']) ?>)">
             <i class="ph-duotone ph-magnifying-glass"></i> Traiter
           </button>
         </div>
@@ -1765,7 +1765,7 @@ $nb_total_bobines = count($coord_reajust_details);
       <td style="font-size:12px;color:var(--muted);max-width:160px"><?= $v['commentaire'] ? h($v['commentaire']) : '—' ?></td>
       <td class="tc">
         <div class="vsm-actions">
-          <button class="btn-vsm-revise" onclick="verifierSite(<?= $v['site_id'] ?>,'<?= h($v['site_nom']) ?>')">
+          <button class="btn-vsm-revise" onclick="verifierSite(<?= $v['site_id'] ?>,<?= js_str($v['site_nom']) ?>)">
             <i class="ph-duotone ph-arrow-counter-clockwise"></i> Re-vérifier
           </button>
         </div>
@@ -1841,11 +1841,11 @@ $nb_total_bobines = count($coord_reajust_details);
       <td class="tc">
         <div class="vsm-actions">
           <button class="btn-vsm-detail"
-            onclick="voirDetails(<?= $v['site_id'] ?>,'<?= h($v['site_nom']) ?>',<?= (int)$v['nb_ecarts'] ?>,<?= htmlspecialchars(json_encode($v['details_ecarts'] ?? '[]'), ENT_QUOTES) ?>,'<?= h($v['statut']) ?>','<?= h($v['commentaire']??'') ?>','<?= h($v['gsb_nom']??'Auto') ?>','<?= h(fmt_datetime($v['gsb_at'])) ?>','<?= h($v['date_validation']) ?>')">
+            onclick="voirDetails(<?= $v['site_id'] ?>,<?= js_str($v['site_nom']) ?>,<?= (int)$v['nb_ecarts'] ?>,<?= htmlspecialchars(json_encode($v['details_ecarts'] ?? '[]'), ENT_QUOTES) ?>,<?= js_str($v['statut']) ?>,<?= js_str($v['commentaire']??'') ?>,<?= js_str($v['gsb_nom']??'Auto') ?>,<?= js_str(fmt_datetime($v['gsb_at'])) ?>,<?= js_str($v['date_validation']) ?>)">
             <i class="ph-duotone ph-eye"></i> Détails
           </button>
           <?php if($can_valider && in_array($v['statut'],['autorise_ecart','reajuste','refuse'])): ?>
-          <button class="btn-vsm-revise" onclick="verifierSite(<?= $v['site_id'] ?>,'<?= h($v['site_nom']) ?>')">
+          <button class="btn-vsm-revise" onclick="verifierSite(<?= $v['site_id'] ?>,<?= js_str($v['site_nom']) ?>)">
             <i class="ph-duotone ph-arrow-counter-clockwise"></i> Réviser
           </button>
           <?php endif; ?>
@@ -1957,7 +1957,7 @@ $nb_total_bobines = count($coord_reajust_details);
       <td style="font-size:12px;color:var(--muted);max-width:160px"><?= $v['commentaire'] ? h($v['commentaire']) : '<span style="color:var(--border)">—</span>' ?></td>
       <td class="tc">
         <button class="btn-vsm-detail"
-          onclick="voirDetails(<?= $v['site_id'] ?>,'<?= h($v['site_nom']) ?>',<?= (int)$v['nb_ecarts'] ?>,<?= htmlspecialchars(json_encode($v['details_ecarts'] ?? '[]'), ENT_QUOTES) ?>,'<?= h($v['statut']) ?>','<?= h($v['commentaire']??'') ?>','<?= h($v['gsb_nom']??'Auto') ?>','<?= h(fmt_datetime($v['gsb_at'])) ?>','<?= h($v['date_validation']) ?>')">
+          onclick="voirDetails(<?= $v['site_id'] ?>,<?= js_str($v['site_nom']) ?>,<?= (int)$v['nb_ecarts'] ?>,<?= htmlspecialchars(json_encode($v['details_ecarts'] ?? '[]'), ENT_QUOTES) ?>,<?= js_str($v['statut']) ?>,<?= js_str($v['commentaire']??'') ?>,<?= js_str($v['gsb_nom']??'Auto') ?>,<?= js_str(fmt_datetime($v['gsb_at'])) ?>,<?= js_str($v['date_validation']) ?>)">
           <i class="ph-duotone ph-eye"></i> Voir
         </button>
       </td>
@@ -2670,7 +2670,7 @@ async function voirDetails(siteId, siteNom, nbEcarts, detailsJson, statut, comme
 
   // Charger la liste complète des bobines vérifiées via AJAX
   const _r = await ap({action:'calculer_ecarts', site_id:siteId, date:'<?= h($f_date) ?>'});
-  if(!_r.success){document.getElementById('detailBody').innerHTML='<div class="alert alert-danger">'+(_r.message||'Erreur')+'</div>';return;}
+  if(!_r.success){afficherAlerte('detailBody', _r.message, 'danger');return;}
   const d = _r.data || {};
 
   const nb_bobines  = d.nb_bobines  ?? 0;
@@ -2696,11 +2696,11 @@ async function voirDetails(siteId, siteNom, nbEcarts, detailsJson, statut, comme
   let html = `
     <div style="background:${statutColors[statut]||'#f8fafc'};border-radius:12px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between">
       <div>
-        <div style="font-weight:800;font-size:15px;color:${statutTextColors[statut]||'var(--navy)'}">${statutLabels[statut]||statut}</div>
+        <div style="font-weight:800;font-size:15px;color:${statutTextColors[statut]||'var(--navy)'}">${statutLabels[statut]||esc(statut)}</div>
         ${commentaire?`<div style="font-size:12.5px;margin-top:4px;color:${statutTextColors[statut]||'var(--muted)'}"><i class="ph ph-chat-circle" aria-hidden="true"></i> ${esc(commentaire)}</div>`:''}
       </div>
       <div style="text-align:right;font-size:12px;color:var(--muted)">
-        <div>${gsbNom}</div><div>${gsbAt}</div>
+        <div>${esc(gsbNom)}</div><div>${esc(gsbAt)}</div>
       </div>
     </div>`;
 
@@ -2765,7 +2765,7 @@ async function voirDetails(siteId, siteNom, nbEcarts, detailsJson, statut, comme
 
       html += `<tr style="background:${rowBg}">
         <td style="padding:9px 12px;font-family:monospace;font-weight:800;color:#06033A">${esc(b.numero)}${causesEcartHtml(b)}</td>
-        <td style="padding:9px 12px;font-size:11.5px;color:var(--muted)">${b.type_code||b.format||'—'}</td>
+        <td style="padding:9px 12px;font-size:11.5px;color:var(--muted)">${esc(b.type_code||b.format||'—')}</td>
         ${hasImport ? `
         <td style="padding:9px 12px;text-align:center;font-weight:600;color:#1B75BC">${b.stock_systeme}</td>` : ''}
         <td style="padding:9px 12px;text-align:center;font-weight:700;color:${b.films_restants<=0?'#DC2626':b.films_restants<50?'#D97706':'#065F46'};font-size:14px">${b.films_restants}</td>
@@ -2783,7 +2783,7 @@ async function voirDetails(siteId, siteNom, nbEcarts, detailsJson, statut, comme
           })() : ''}
         </td>
         ${<?= $can_valider ? 'true' : 'false' ?> ? `<td style="padding:7px 12px;text-align:center">
-          <button onclick="demanderModifBobine(${b.bobine_id},'${esc(String(b.numero).replace(/[^A-Za-z0-9._-]/g,''))}',${siteId},'<?= h($f_date) ?>',${b.films_restants||0},${b.stock_systeme||0},${b.ecart||0})"
+          <button onclick="demanderModifBobine(${b.bobine_id},'${esc(String(b.numero).replace(/[^A-Za-z0-9._-]/g,''))}',${siteId},<?= js_str($f_date) ?>,${b.films_restants||0},${b.stock_systeme||0},${b.ecart||0})"
             style="background:#fff7ed;color:#c2410c;border:1.5px solid #fed7aa;padding:4px 9px;border-radius:7px;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px">
             ✏️ Demander modif
           </button>

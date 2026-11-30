@@ -506,39 +506,39 @@ function openDetail(id){
 
       let html = `
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
-          <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Site</div><div style="font-weight:700">${rec.site_nom}</div></div>
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Site</div><div style="font-weight:700">${echapper(rec.site_nom)}</div></div>
           <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Statut</div>
             <span style="padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;background:${statutBg};color:${statutColor}">${statutLabel}</span>
           </div>
-          <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Date réception</div><div>${rec.date_reception}</div></div>
+          <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Date réception</div><div>${echapper(rec.date_reception)}</div></div>
           <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Type</div>
             <div>${rec.type_reception==='consommable'?'<i class="ph ph-flask" aria-hidden="true"></i> Consommable':'<i class="ph ph-desktop" aria-hidden="true"></i> Équipement'}</div>
           </div>`;
 
       if(rec.type_reception==='consommable'){
         html += `<div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Article</div>
-          <div style="font-weight:600">${rec.conso_lib||'—'} <small style="color:var(--muted)">(${rec.conso_code||''})</small></div></div>
+          <div style="font-weight:600">${echapper(rec.conso_lib||'—')} <small style="color:var(--muted)">(${echapper(rec.conso_code||'')})</small></div></div>
           <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Quantité</div>
-          <div style="font-weight:700;font-size:16px">${rec.quantite||'—'} <small>${rec.unite||''}</small></div></div>`;
+          <div style="font-weight:700;font-size:16px">${echapper(rec.quantite||'—')} <small>${echapper(rec.unite||'')}</small></div></div>`;
       } else {
         html += `<div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">Équipement</div>
-          <div style="font-weight:600">${rec.equip_type||'—'}</div></div>
+          <div style="font-weight:600">${echapper(rec.equip_type||'—')}</div></div>
           <div><div style="font-size:12px;color:var(--muted);margin-bottom:3px;text-transform:uppercase">N° Série</div>
-          <div style="font-family:monospace;font-size:12px">${rec.equip_num||'—'}</div></div>`;
+          <div style="font-family:monospace;font-size:12px">${echapper(rec.equip_num||'—')}</div></div>`;
       }
       html += `</div>`;
 
       if(rec.notes){
         html += `<div style="background:var(--lighter);padding:10px 14px;border-radius:8px;font-size:12.5px;margin-bottom:12px">
-          <strong>📝 Notes :</strong> ${rec.notes}</div>`;
+          <strong>📝 Notes :</strong> ${echapper(rec.notes)}</div>`;
       }
       if(rec.litige_motif){
         html += `<div style="background:#fdf0ef;padding:10px 14px;border-radius:8px;font-size:12.5px;margin-bottom:12px;border-left:3px solid var(--danger)">
-          <strong>⚠️ Motif du litige :</strong> ${rec.litige_motif}</div>`;
+          <strong>⚠️ Motif du litige :</strong> ${echapper(rec.litige_motif)}</div>`;
       }
       if(rec.remplacement_notes){
         html += `<div style="background:#eafaf1;padding:10px 14px;border-radius:8px;font-size:12.5px;margin-bottom:12px;border-left:3px solid var(--success)">
-          <strong>🔧 Traitement :</strong> ${rec.remplacement_notes}</div>`;
+          <strong>🔧 Traitement :</strong> ${echapper(rec.remplacement_notes)}</div>`;
       }
       if(rec.fichier_fiche){
         html += `<div style="margin-bottom:12px"><a href="<?= h(upload_url_base('fiche')) ?>${encodeURIComponent(rec.fichier_fiche)}" target="_blank" style="color:var(--blue-mid,#1a56a0);font-size:13px">📄 Voir la fiche signée</a></div>`;
@@ -553,8 +553,8 @@ function openDetail(id){
         const cont = document.getElementById('litMessages');
         cont.innerHTML = msgs.length ? msgs.map(m=>`
           <div style="background:var(--lighter);padding:8px 12px;border-radius:8px;font-size:12.5px">
-            <strong>${m.auteur}</strong> <span style="color:var(--muted);font-size:12px">(${m.role_nom}) · ${m.created_at}</span><br>
-            ${m.message}
+            <strong>${echapper(m.auteur)}</strong> <span style="color:var(--muted);font-size:12px">(${echapper(m.role_nom)}) · ${echapper(m.created_at)}</span><br>
+            ${echapper(m.message)}
           </div>`).join('') : '<div style="color:var(--muted);font-size:12px;text-align:center">Aucun message encore.</div>';
         cont.scrollTop = cont.scrollHeight;
       }
@@ -572,7 +572,7 @@ async function sendMessage(){
     document.getElementById('litMsg').value='';
     const cont = document.getElementById('litMessages');
     cont.innerHTML += `<div style="background:#e8f4fd;padding:8px 12px;border-radius:8px;font-size:12.5px">
-      <strong>${d.data.nom}</strong> <span style="color:var(--muted);font-size:12px">· ${d.data.heure}</span><br>${d.data.msg}</div>`;
+      <strong>${echapper(d.data.nom)}</strong> <span style="color:var(--muted);font-size:12px">· ${echapper(d.data.heure)}</span><br>${echapper(d.data.msg)}</div>`;
     cont.scrollTop = cont.scrollHeight;
   }
 }

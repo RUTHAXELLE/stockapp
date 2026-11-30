@@ -203,6 +203,8 @@ $result_optoplate = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'import_optoplate') {
     require_permission('import_emuci', 'can_create');
     $date_import = trim($_POST['date_import'] ?? date('Y-m-d'));
+    $_di = DateTime::createFromFormat('!Y-m-d', $date_import);
+    if (!$_di || $_di->format('Y-m-d') !== $date_import) $date_import = date('Y-m-d');
 
     if (empty($_FILES['fichier_optoplate']) || $_FILES['fichier_optoplate']['error'] !== UPLOAD_ERR_OK) {
         $err = $_FILES['fichier_optoplate']['error'] ?? null;
@@ -474,6 +476,8 @@ $result_optotrace = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'import_optotrace') {
     require_permission('import_emuci', 'can_create');
     $date_import = trim($_POST['date_import_trace'] ?? date('Y-m-d'));
+    $_di = DateTime::createFromFormat('!Y-m-d', $date_import);
+    if (!$_di || $_di->format('Y-m-d') !== $date_import) $date_import = date('Y-m-d');
 
     if (empty($_FILES['fichier_optotrace']) || $_FILES['fichier_optotrace']['error'] !== UPLOAD_ERR_OK) {
         $err = $_FILES['fichier_optotrace']['error'] ?? null;
@@ -720,6 +724,9 @@ $f_date = trim($_GET['date'] ?? date('Y-m-d'));
 if (!isset($_GET['date']) && !empty($result_optoplate)) {
     $f_date = $result_optoplate['jours_pose'] ? array_key_last($result_optoplate['jours_pose']) : $result_optoplate['date'];
 }
+// Date réécrite dans les liens d'export : n'accepter qu'une date AAAA-MM-JJ.
+$_fd = DateTime::createFromFormat('!Y-m-d', (string)$f_date);
+if (!$_fd || $_fd->format('Y-m-d') !== $f_date) $f_date = date('Y-m-d');
 $f_site = (int)($_GET['site'] ?? 0);
 $onglet = $_GET['tab'] ?? 'optoplate';
 
@@ -1268,7 +1275,7 @@ include __DIR__ . '/../templates/header.php';
   <div class="card">
     <div class="card-header">
       <h3>Détail par site et statut</h3>
-      <a href="?tab=optoplate&date=<?= $f_date ?>&site=<?= $f_site ?>&export=optoplate"
+      <a href="?tab=optoplate&date=<?= h($f_date) ?>&site=<?= $f_site ?>&export=optoplate"
          class="btn btn-secondary btn-sm"><i class="ph ph-download-simple" aria-hidden="true"></i> Export Excel</a>
     </div>
     <div class="table-wrap">
@@ -1451,7 +1458,7 @@ include __DIR__ . '/../templates/header.php';
   <div class="card">
     <div class="card-header">
       <h3><i class="ph ph-scales" aria-hidden="true"></i> Comparaison EMUCI (OptoPlate) vs ERP EMUCI (PJ coordinateurs) — <?= fmt_date($f_date,'d/m/Y') ?></h3>
-      <a href="?tab=comparaison&date=<?= $f_date ?>&site=<?= $f_site ?>&export=comparaison"
+      <a href="?tab=comparaison&date=<?= h($f_date) ?>&site=<?= $f_site ?>&export=comparaison"
          class="btn btn-secondary btn-sm"><i class="ph ph-download-simple" aria-hidden="true"></i> Export Excel</a>
     </div>
     <div class="table-wrap">

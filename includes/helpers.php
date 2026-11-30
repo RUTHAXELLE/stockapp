@@ -5,6 +5,15 @@
 function h(string $str): string {
     return htmlspecialchars($str, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
+/* Texte passé en argument d'un gestionnaire onclick="…" : produit la chaîne
+   JavaScript complète, guillemets compris. '<?= h($x) ?>' ne protège pas : le
+   navigateur redécode &#039; en ' avant d'exécuter le code de l'attribut, et un
+   nom contenant une apostrophe exécutait la suite (revue de sécurité 30/11/2026). */
+function js_str($v): string {
+    return h((string)json_encode((string)($v ?? ''),
+        JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
+        | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+}
 function fmt_date(?string $date, string $format = 'd/m/Y'): string {
     if (!$date || $date === '0000-00-00') return '—';
     return date($format, strtotime($date));

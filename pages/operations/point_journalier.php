@@ -1857,7 +1857,7 @@ $corrections_demandees = ($role_slug_pj === 'coordinateur_site' && $user['site_i
           <td style="padding:9px 14px;font-size:12px;color:#6b7280"><?= fmt_date($cb['date_point'], 'd/m/Y') ?></td>
           <td style="padding:9px 14px;text-align:center">
             <div style="display:flex;gap:6px;justify-content:center">
-              <button onclick="ouvrirReponseCorrection(<?= $cb['id'] ?>, <?= (int)$cb['films_original'] ?>, <?= (int)$cb['films_proposes'] ?>, '<?= addslashes(h($cb['bobine_num'])) ?>')"
+              <button onclick="ouvrirReponseCorrection(<?= $cb['id'] ?>, <?= (int)$cb['films_original'] ?>, <?= (int)$cb['films_proposes'] ?>, <?= js_str($cb['bobine_num']) ?>)"
                       style="background:#1a56a0;color:white;border:none;border-radius:7px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer">
                 Répondre
               </button>
@@ -3746,7 +3746,7 @@ async function viewPoint(id){
   const motifSection = p.motif_rejet ? `
     <div style="background:#fee2e2;border-radius:10px;padding:14px;margin-bottom:20px;border-left:3px solid #ef4444">
       <div style="font-size:12px;font-weight:700;color:#991b1b;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">✏️ Motif de la demande de modification</div>
-      <div style="font-size:13px;color:#7f1d1d">${p.motif_rejet}</div>
+      <div style="font-size:13px;color:#7f1d1d">${escEndo(p.motif_rejet)}</div>
     </div>` : '';
 
   // Justification superviseur (plan comparaison OptoPlate, 15/10/2026) —
@@ -3754,7 +3754,7 @@ async function viewPoint(id){
   const justifSection = p.justification_superviseur ? `
     <div style="background:#fef3c7;border-radius:10px;padding:14px;margin-bottom:20px;border-left:3px solid #f59e0b">
       <div style="font-size:12px;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px"><i class="ph ph-scales" aria-hidden="true"></i> Justification du superviseur (écart OptoPlate)</div>
-      <div style="font-size:13px;color:#78350f">${p.justification_superviseur}</div>
+      <div style="font-size:13px;color:#78350f">${escEndo(p.justification_superviseur)}</div>
     </div>` : '';
 
   // Section PMMA

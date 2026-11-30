@@ -175,7 +175,7 @@ include __DIR__ . '/../../templates/header.php';
     <button class="btn btn-secondary btn-sm" onclick="editN(<?= $n['id'] ?>)"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>
     <?php endif; ?>
     <?php if(can('nomenclatures','can_delete')&&$n['stock_total']==0): ?>
-    <button class="btn btn-danger btn-sm" onclick="delN(<?= $n['id'] ?>,'<?= h($n['code']) ?>')"><i class="ph ph-trash" aria-hidden="true"></i></button>
+    <button class="btn btn-danger btn-sm" onclick="delN(<?= $n['id'] ?>,<?= js_str($n['code']) ?>)"><i class="ph ph-trash" aria-hidden="true"></i></button>
     <?php endif; ?>
     <a href="../equipements.php?nom=<?= $n['id'] ?>" class="btn btn-secondary btn-sm" style="margin-left:auto"><i class="ph ph-clipboard-text" aria-hidden="true"></i> Stock</a>
   </div>

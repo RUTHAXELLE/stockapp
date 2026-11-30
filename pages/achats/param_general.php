@@ -103,7 +103,7 @@ include __DIR__ . '/../../templates/header.php';
         <input type="text" id="<?= $inputId ?>" data-cle="<?= h($p['cle']) ?>" value="<?= h($p['valeur']) ?>" <?= $can_edit ? '' : 'readonly' ?>>
       <?php endif; ?>
       <?php if ($can_edit): ?>
-      <button type="button" class="btn btn-secondary btn-sm" onclick="achSaveParam('<?= h($p['cle']) ?>')">Enregistrer</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="achSaveParam(<?= js_str($p['cle']) ?>)">Enregistrer</button>
       <?php endif; ?>
       <span class="ach-save-msg" id="msg-<?= h($p['cle']) ?>"></span>
     </div>

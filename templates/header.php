@@ -1282,7 +1282,7 @@ $unread = count($notifs);
         <div class="notif-empty"><i class="ph ph-check-circle" aria-hidden="true"></i> Aucune notification</div>
       <?php else: ?>
         <?php foreach ($notifs as $n): ?>
-          <div class="notif-item" onclick="readNotif(<?= $n['id'] ?>, '<?= h($n['lien']??'') ?>')">
+          <div class="notif-item" onclick="readNotif(<?= $n['id'] ?>, <?= js_str($n['lien']??'') ?>)">
             <div class="n-titre"><?= h($n['titre']??'') ?></div>
             <div class="n-date"><?= fmt_datetime($n['created_at']??'') ?></div>
           </div>

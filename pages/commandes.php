@@ -2964,7 +2964,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
                  icônes d'abord, puis l'action principale du profil. -->
             <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;align-items:center">
             <button class="btn btn-secondary btn-sm" title="Voir détails" aria-label="Voir le détail de la commande"
-                    onclick="voirDetail(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')">
+                    onclick="voirDetail(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)">
               <i class="ph-duotone ph-eye"></i>
             </button>
             <a href="?id=<?= $cmd['id'] ?>&export=1&format=pdf" target="_blank" class="btn btn-secondary btn-sm" title="Imprimer PDF" aria-label="Imprimer le bon de commande en PDF"><i class="ph ph-printer" aria-hidden="true"></i></a>
@@ -2972,11 +2972,11 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <a href="?id=<?= $cmd['id'] ?>&bl=1" target="_blank" class="btn btn-secondary btn-sm" style="white-space:nowrap" title="Imprimer le bon de livraison" aria-label="Imprimer le bon de livraison en PDF"><i class="ph ph-truck" aria-hidden="true"></i> BL</a>
             <?php endif; ?>
             <?php if(($_cmd_bob || ($_inter && $is_gestionnaire && !$bob_a_choisir)) && $cmd['statut']==='en_attente_livraison' && (int)$cmd['nb_lignes_bobine'] > 0 && cmdbob_actif()): ?>
-              <button class="btn btn-sm" style="background:#E0F2FE;color:#075985;border:1.5px solid #7DD3FC;white-space:nowrap" onclick="ouvrirBobines(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>',<?= ($bob_a_choisir && $_cmd_bob) ? 'false' : 'true' ?>)"><i class="ph ph-film-strip" aria-hidden="true"></i> <?= $bob_a_choisir ? 'Choisir les bobines' : 'Bobines choisies' ?></button>
+              <button class="btn btn-sm" style="background:#E0F2FE;color:#075985;border:1.5px solid #7DD3FC;white-space:nowrap" onclick="ouvrirBobines(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,<?= ($bob_a_choisir && $_cmd_bob) ? 'false' : 'true' ?>)"><i class="ph ph-film-strip" aria-hidden="true"></i> <?= $bob_a_choisir ? 'Choisir les bobines' : 'Bobines choisies' ?></button>
             <?php endif; ?>
             <?php if($_a_accepter && ($_fourn || in_array($role_slug, ['admin','superadmin'], true))): ?>
-              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="repondreSortie(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>',true)"><i class="ph ph-check" aria-hidden="true"></i> Accepter</button>
-              <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5;white-space:nowrap" onclick="repondreSortie(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>',false)"><i class="ph ph-x" aria-hidden="true"></i> Refuser</button>
+              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="repondreSortie(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,true)"><i class="ph ph-check" aria-hidden="true"></i> Accepter</button>
+              <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5;white-space:nowrap" onclick="repondreSortie(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,false)"><i class="ph ph-x" aria-hidden="true"></i> Refuser</button>
             <?php endif; ?>
             <?php if($flux_ok):
                   // Nouveau circuit : préparer, désigner le livreur, récupérer, livrer.
@@ -2987,19 +2987,19 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
                           || ($_inter && ($_fourn || $est_admin)));
                   $_mon_livreur = (int)($cmd['livreur_id'] ?? 0) === (int)$user['id']; ?>
               <?php if($_prep_moi): ?>
-              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirPreparation(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-clipboard-text" aria-hidden="true"></i> <?= ($is_gestionnaire && !$_inter) ? 'Répartir / préparer' : 'Préparer' ?></button>
+              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirPreparation(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-clipboard-text" aria-hidden="true"></i> <?= ($is_gestionnaire && !$_inter) ? 'Répartir / préparer' : 'Préparer' ?></button>
               <?php elseif($is_gestionnaire && $cmd['statut']==='en_attente_livraison' && $_a_accepter): ?>
               <span class="btn btn-sm" style="background:#F1F5F9;color:#475569;border:1.5px dashed #CBD5E1;cursor:default;white-space:nowrap"><i class="ph ph-hourglass" aria-hidden="true"></i> En attente de <?= h($cmd['site_source_nom'] ?? 'du site') ?></span>
               <?php endif; ?>
               <?php if($cmd['statut']==='prete_enlevement' && ($is_gestionnaire || $est_admin)): ?>
-              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirAffectation(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>',<?= (int)($cmd['livreur_id'] ?? 0) ?>)"><i class="ph ph-user-gear" aria-hidden="true"></i> <?= $cmd['livreur_id'] ? 'Changer de livreur' : 'Désigner le livreur' ?></button>
-              <button class="btn btn-secondary btn-sm" title="Rouvrir la préparation" aria-label="Rouvrir la préparation" onclick="rouvrirPreparation(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i></button>
+              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirAffectation(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,<?= (int)($cmd['livreur_id'] ?? 0) ?>)"><i class="ph ph-user-gear" aria-hidden="true"></i> <?= $cmd['livreur_id'] ? 'Changer de livreur' : 'Désigner le livreur' ?></button>
+              <button class="btn btn-secondary btn-sm" title="Rouvrir la préparation" aria-label="Rouvrir la préparation" onclick="rouvrirPreparation(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i></button>
               <?php endif; ?>
               <?php if($cmd['statut']==='prete_enlevement' && $cmd['livreur_id'] && ($_mon_livreur || $est_admin)): ?>
-              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="recupererCommande(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
+              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="recupererCommande(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
               <?php endif; ?>
               <?php if($cmd['statut']==='en_cours_livraison' && $cmd['livreur_id'] && ($_mon_livreur || $est_admin)): ?>
-              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="ouvrirLivrer(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-hand-arrow-down" aria-hidden="true"></i> Livrer</button>
+              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="ouvrirLivrer(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-hand-arrow-down" aria-hidden="true"></i> Livrer</button>
               <?php endif; ?>
             <?php elseif($is_gestionnaire && $cmd['statut']==='en_attente_livraison'): ?>
               <?php if($_a_accepter): ?>
@@ -3008,22 +3008,22 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
               <?php elseif($bob_a_choisir): ?>
               <span class="btn btn-sm" style="background:#F1F5F9;color:#475569;border:1.5px dashed #CBD5E1;cursor:default;white-space:nowrap" title="Les bobines de cette commande doivent d'abord être choisies"><i class="ph ph-hourglass" aria-hidden="true"></i> <?= $_inter ? 'En attente du site fournisseur' : 'En attente du GSB' ?></span>
               <?php elseif($_inter): ?>
-              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirLivraison(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>',<?= (int)$cmd['site_source_id'] ?>,'<?= h($cmd['site_source_nom'] ?? '') ?>')"><i class="ph ph-truck" aria-hidden="true"></i> Enlever chez <?= h($cmd['site_source_nom'] ?? 'le site') ?></button>
+              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirLivraison(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,<?= (int)$cmd['site_source_id'] ?>,<?= js_str($cmd['site_source_nom'] ?? '') ?>)"><i class="ph ph-truck" aria-hidden="true"></i> Enlever chez <?= h($cmd['site_source_nom'] ?? 'le site') ?></button>
               <?php else: ?>
-              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirLivraison(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-truck" aria-hidden="true"></i> Expédier</button>
+              <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirLivraison(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-truck" aria-hidden="true"></i> Expédier</button>
               <?php endif; ?>
             <?php endif; ?>
             <?php if($is_coord && !$_fourn && ($cmd['statut']==='livree_site' || ($cmd['statut']==='en_cours_livraison' && empty($cmd['livreur_id'])))): ?>
-              <button class="btn btn-success btn-sm" onclick="receptionner(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-check-circle" aria-hidden="true"></i> Réceptionner</button>
+              <button class="btn btn-success btn-sm" onclick="receptionner(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Réceptionner</button>
             <?php endif; ?>
             <?php if(($ecarts_ouverts[$cmd['id']] ?? 0) && ($is_gestionnaire || $is_gsb)): ?>
-              <button class="btn btn-sm" style="background:#FFF7ED;color:#9A3412;border:1.5px solid #FDBA74;white-space:nowrap" onclick="voirDetail(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>',true)"><i class="ph ph-warning" aria-hidden="true"></i> Traiter l'écart</button>
+              <button class="btn btn-sm" style="background:#FFF7ED;color:#9A3412;border:1.5px solid #FDBA74;white-space:nowrap" onclick="voirDetail(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,true)"><i class="ph ph-warning" aria-hidden="true"></i> Traiter l'écart</button>
             <?php endif; ?>
             <?php if($cmd['statut']==='modification_demandee' && $is_coord && !$_fourn): ?>
-              <button class="btn btn-sm" style="background:#ede9fe;color:#5b21b6;border:1.5px solid #ddd6fe" onclick="ouvrirCorrection(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Corriger</button>
+              <button class="btn btn-sm" style="background:#ede9fe;color:#5b21b6;border:1.5px solid #ddd6fe" onclick="ouvrirCorrection(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Corriger</button>
             <?php endif; ?>
             <?php if($is_gsb && $bob_a_choisir && !$_inter): ?>
-              <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5" title="Annuler la commande (bobines non choisies)" aria-label="Annuler la commande" onclick="annulerPrepa(<?= $cmd['id'] ?>,'<?= h($cmd['numero_commande']) ?>')"><i class="ph ph-x" aria-hidden="true"></i></button>
+              <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5" title="Annuler la commande (bobines non choisies)" aria-label="Annuler la commande" onclick="annulerPrepa(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-x" aria-hidden="true"></i></button>
             <?php endif; ?>
             <?php if($cmd['statut']==='en_attente' && (($is_coord && !$_fourn) || $is_superviseur || $is_gestionnaire)): ?>
               <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5" title="Annuler la commande" aria-label="Annuler la commande" onclick="annuler(<?= $cmd['id'] ?>)"><i class="ph ph-x" aria-hidden="true"></i></button>
@@ -4003,12 +4003,12 @@ async function ouvrirCorrection(cmdId, numCmd) {
   } else {
     container.innerHTML = lignesCorrection.map((l, i) => `
       <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:10px;padding:13px;margin-bottom:8px">
-        <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${l.libelle}</div>
+        <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${escB(l.libelle)}</div>
         <div style="background:#fff;border:1px solid #c4b5fd;border-radius:8px;padding:8px 10px;margin:8px 0">
           <div style="font-size:11px;font-weight:700;color:#5b21b6;text-transform:uppercase;letter-spacing:.03em">Motif du superviseur</div>
           <div style="font-size:13px;color:#3b0764;margin-top:2px;white-space:pre-wrap">${escB(l.motif_modification || 'Aucun motif saisi')}</div>
         </div>
-        <div style="font-size:12px;color:var(--muted);margin:8px 0 4px">Actuellement : <strong>${l.quantite} ${l.unite||''}</strong></div>
+        <div style="font-size:12px;color:var(--muted);margin:8px 0 4px">Actuellement : <strong>${l.quantite} ${escB(l.unite||'')}</strong></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <div>
             <label style="font-size:12px;font-weight:700;color:var(--navy);display:block;margin-bottom:4px">Nouvelle quantité *</label>
@@ -4122,11 +4122,11 @@ function renderLignes(){
   tbody.innerHTML=lignes.map((l,i)=>{
     const lt=l.quantite*(l.prix_unitaire||0); total+=lt;
     return `<tr style="background:${i%2?'#f8f9fa':'white'}">
-      <td style="padding:9px 13px;font-size:13px;font-weight:600">${l.libelle}</td>
+      <td style="padding:9px 13px;font-size:13px;font-weight:600">${escB(l.libelle)}</td>
       <td style="padding:9px 13px;text-align:center"><span class="hist-chip">${l.derniere ?? 0}</span></td>
       <td style="padding:9px 13px;text-align:center"><span class="hist-chip">${l.stockSite ?? 0}</span></td>
       <td style="padding:9px 13px;text-align:center"><span class="hist-chip">${l.conso ?? 0}/sem</span></td>
-      <td style="padding:9px 13px;text-align:center;font-weight:800;font-size:15px;color:var(--primary-d)">${l.quantite} <span style="font-size:12px;color:var(--muted)">${l.unite}</span></td>
+      <td style="padding:9px 13px;text-align:center;font-weight:800;font-size:15px;color:var(--primary-d)">${l.quantite} <span style="font-size:12px;color:var(--muted)">${escB(l.unite)}</span></td>
       ${voirPrix?`<td style="padding:9px 13px;text-align:right;font-size:12px">${(l.prix_unitaire||0).toLocaleString()} FCFA</td>
         <td style="padding:9px 13px;text-align:right;font-weight:700;font-size:12px">${lt.toLocaleString()} FCFA</td>`:''}
       <td style="padding:4px;text-align:center"><button onclick="suppLigne(${i})" style="background:#FEE2E2;color:#991B1B;border:none;border-radius:6px;padding:3px 8px;cursor:pointer;font-size:12px">✕</button></td>
@@ -4163,8 +4163,8 @@ async function ouvrirValidation(cmdId,numCmd){
     <div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:8px">
       <div style="display:grid;grid-template-columns:1fr 130px 1fr;gap:12px;align-items:start">
         <div>
-          <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${l.libelle}</div>
-          <div style="font-size:12px;color:var(--muted)">${l.type_article||'article'} · Qté : <strong>${l.quantite} ${l.unite||''}</strong></div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${escB(l.libelle)}</div>
+          <div style="font-size:12px;color:var(--muted)">${escB(l.type_article||'article')} · Qté : <strong>${l.quantite} ${escB(l.unite||'')}</strong></div>
         </div>
         <div>
           <label style="font-size:12px;font-weight:700;color:var(--navy);display:block;margin-bottom:4px">Décision</label>
@@ -4618,8 +4618,8 @@ async function ouvrirLivraison(cmdId,numCmd,srcId,srcNom){
     <div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:8px">
       <div style="display:grid;grid-template-columns:1fr 110px 1fr;gap:12px;align-items:end">
         <div>
-          <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${l.libelle}</div>
-          <div style="font-size:12px;color:var(--muted)">${(l.sorties||[]).length?'Reste à expédier du dépôt':'Commandé'} : <strong>${l.quantite}</strong> ${l.unite||''} · ${l.type_article||'article'}</div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${escB(l.libelle)}</div>
+          <div style="font-size:12px;color:var(--muted)">${(l.sorties||[]).length?'Reste à expédier du dépôt':'Commandé'} : <strong>${l.quantite}</strong> ${escB(l.unite||'')} · ${escB(l.type_article||'article')}</div>
           ${ligneAvecDepot(l)?`<div style="display:flex;align-items:center;gap:8px;margin-top:6px">
             <label style="font-size:12px;font-weight:700;color:var(--navy);white-space:nowrap">Sortie depuis *</label>
             ${sourceInter

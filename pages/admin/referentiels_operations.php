@@ -330,9 +330,9 @@ table.ref-t td.n,table.ref-t th.n{text-align:right}
         <td class="n">
           <?php if ($can_edit): ?>
           <button type="button" class="btn btn-secondary btn-sm"
-                  onclick="refSerie('<?= h($s) ?>')">Appliquer</button>
+                  onclick="refSerie(<?= js_str($s) ?>)">Appliquer</button>
           <?php endif; ?>
-          <button type="button" class="ref-lien" onclick="refDetail('<?= h($s) ?>')">détail</button>
+          <button type="button" class="ref-lien" onclick="refDetail(<?= js_str($s) ?>)">détail</button>
         </td>
       </tr>
       <tr id="det-<?= h($s) ?>" style="display:none"><td colspan="6">

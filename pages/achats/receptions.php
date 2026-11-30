@@ -290,7 +290,7 @@ function ach_rc_render_zone(array $lignes_magasin, array $lignes_expedition, arr
                         "id"=>(int)$l["id"], "feb_ligne_id"=>(int)$l["feb_ligne_id"], "feb_numero"=>$l["feb_numero"], "designation"=>$l["designation"],
                         "unite"=>$l["unite"], "reste"=>$reste, "commandee"=>(int)$l["quantite_commandee"],
                         "recue"=>(int)$l["quantite_recue"], "est_dai"=>$est_dai, "nomenclature_id"=>$l["nomenclature_id"],
-                      ], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                      ], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
                 Réceptionner
               </button>
             </td>
@@ -329,7 +329,7 @@ function ach_rc_render_zone(array $lignes_magasin, array $lignes_expedition, arr
                       onclick='expOuvrir(<?= json_encode([
                         "id"=>(int)$l["id"], "feb_numero"=>$l["feb_numero"], "designation"=>$l["designation"],
                         "unite"=>$l["unite"], "reste"=>$reste_exp, "departement"=>$l["departement_label"],
-                      ], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                      ], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
                 Expédier
               </button>
             </td>
@@ -377,7 +377,7 @@ function ach_rc_render_zone(array $lignes_magasin, array $lignes_expedition, arr
                       onclick='rdOuvrir(<?= json_encode([
                         "id"=>(int)$l["id"], "feb_numero"=>$l["feb_numero"], "designation"=>$l["designation"],
                         "unite"=>$l["unite"], "reste"=>$reste_dept,
-                      ], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                      ], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
                 Confirmer la réception
               </button>
               <?php else: ?>

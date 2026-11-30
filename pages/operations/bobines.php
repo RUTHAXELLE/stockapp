@@ -665,7 +665,7 @@ $coord_types = db_fetch_all(
             <?php if(!empty($b['demande_attente_id'])): ?>
             <span style="display:inline-block;padding:4px 10px;border-radius:12px;font-size:12px;font-weight:700;background:#fff3e0;color:#e65100">⏳ Demande envoyée</span>
             <?php else: ?>
-            <button class="btn btn-primary btn-sm" onclick="demanderUtilisation(<?= $b['id'] ?>, '<?= h($b['numero']) ?>')">
+            <button class="btn btn-primary btn-sm" onclick="demanderUtilisation(<?= $b['id'] ?>, <?= js_str($b['numero']) ?>)">
               ▶️ Demander utilisation
             </button>
             <?php endif; ?>
@@ -868,16 +868,16 @@ endif;
             <td style="text-align:center;white-space:nowrap">
               <button class="btn btn-secondary btn-sm" onclick="viewBobine(<?= $b['id'] ?>)" title="Détail"><i class="ph ph-magnifying-glass" aria-hidden="true"></i></button>
               <?php if(can($perm_module_bob,'can_create') && $b['statut']!=='retiree' && $b['statut']!=='epuisee'): ?>
-              <?php if(in_array($role_slug,['admin','superadmin'],true)): ?><button class="btn btn-sm" style="background:#e8f5e9;color:#2e7d32;border:1px solid #a5d6a7;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openConso(<?= $b['id'] ?>,'<?= h($b['numero']) ?>',<?= $b['stock_systeme'] ?>)" title="Saisir consommation"><i class="ph ph-chart-line-down" aria-hidden="true"></i></button><?php endif; ?>
+              <?php if(in_array($role_slug,['admin','superadmin'],true)): ?><button class="btn btn-sm" style="background:#e8f5e9;color:#2e7d32;border:1px solid #a5d6a7;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openConso(<?= $b['id'] ?>,<?= js_str($b['numero']) ?>,<?= $b['stock_systeme'] ?>)" title="Saisir consommation"><i class="ph ph-chart-line-down" aria-hidden="true"></i></button><?php endif; ?>
               <?php endif; ?>
               <?php if(can($perm_module_bob,'can_create') && $b['statut']!=='retiree'): ?>
-              <button class="btn btn-sm" style="background:#fff8e7;color:#b7791f;border:1px solid #f6d860;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openDeclarerEcart(<?= $b['id'] ?>,'<?= h($b['numero']) ?>',<?= $b['stock_systeme'] ?>)" title="Déclarer un écart"><i class="ph ph-warning" aria-hidden="true"></i></button>
+              <button class="btn btn-sm" style="background:#fff8e7;color:#b7791f;border:1px solid #f6d860;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openDeclarerEcart(<?= $b['id'] ?>,<?= js_str($b['numero']) ?>,<?= $b['stock_systeme'] ?>)" title="Déclarer un écart"><i class="ph ph-warning" aria-hidden="true"></i></button>
               <?php endif; ?>
               <?php if(can($perm_module_bob,'can_update') && !$is_coord && $b['statut']==='en_stock'): ?>
-              <button class="btn btn-sm" style="background:#e3f2fd;color:#1565c0;border:1px solid #90caf9;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openAffecter(<?= $b['id'] ?>,'<?= h($b['numero']) ?>')"><i class="ph ph-buildings" aria-hidden="true"></i></button>
+              <button class="btn btn-sm" style="background:#e3f2fd;color:#1565c0;border:1px solid #90caf9;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openAffecter(<?= $b['id'] ?>,<?= js_str($b['numero']) ?>)"><i class="ph ph-buildings" aria-hidden="true"></i></button>
               <?php endif; ?>
               <?php if(can($perm_module_bob,'can_update') && !$is_coord && $b['statut']!=='retiree'): ?>
-              <button class="btn btn-sm" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openQteInit(<?= $b['id'] ?>,'<?= h($b['numero']) ?>',<?= (int)$b['qte_initiale'] ?>,<?= (int)$b['stock_systeme'] ?>)" title="Corriger la quantité initiale"><i class="ph ph-pencil-simple-line" aria-hidden="true"></i></button>
+              <button class="btn btn-sm" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;padding:4px 8px;border-radius:6px;cursor:pointer;margin-left:2px" onclick="openQteInit(<?= $b['id'] ?>,<?= js_str($b['numero']) ?>,<?= (int)$b['qte_initiale'] ?>,<?= (int)$b['stock_systeme'] ?>)" title="Corriger la quantité initiale"><i class="ph ph-pencil-simple-line" aria-hidden="true"></i></button>
               <?php endif; ?>
             </td>
           </tr>
@@ -1044,7 +1044,7 @@ endif;
               <?php if(can($perm_module_bob,'can_update')): ?>
               <button class="btn btn-secondary btn-sm" onclick="changerStatut(<?= $b['id'] ?>,'en_stock')" title="Remettre en stock"><i class="ph ph-package" aria-hidden="true"></i> → Stock</button>
               <button class="btn btn-sm" style="background:#fff3e0;color:#e65100;border:1px solid #ffcc80"
-                      onclick="declararerPerdue(<?= $b['id'] ?>, '<?= h($b['numero']) ?>')" title="Déclarer perdue"><i class="ph ph-x-circle" aria-hidden="true"></i> Perdue</button>
+                      onclick="declararerPerdue(<?= $b['id'] ?>, <?= js_str($b['numero']) ?>)" title="Déclarer perdue"><i class="ph ph-x-circle" aria-hidden="true"></i> Perdue</button>
               <?php endif; ?>
             </td>
           </tr>
@@ -1089,7 +1089,7 @@ endif;
             <td style="text-align:center">
               <?php if($is_coord): ?>
               <!-- Coordinateur : demande d'utilisation (pas besoin de can_update) -->
-              <button class="btn btn-primary btn-sm" onclick="demanderUtilisation(<?= $b['id'] ?>, '<?= h($b['numero']) ?>')">
+              <button class="btn btn-primary btn-sm" onclick="demanderUtilisation(<?= $b['id'] ?>, <?= js_str($b['numero']) ?>)">
                 ▶️ Demander utilisation
               </button>
               <?php elseif(can($perm_module_bob,'can_update')): ?>
@@ -1202,7 +1202,7 @@ endif;
             <td style="text-align:center;white-space:nowrap">
               <?php if(can($perm_module_bob,'can_update') && !$is_coord): ?>
               <button class="btn btn-sm" style="background:#fff3e0;color:#e65100;border:1px solid #ffcc80"
-                      onclick="declararerPerdue(<?= (int)$b['id'] ?>, '<?= h($b['numero']) ?>')" title="Jamais retrouvée : déclarer perdue"><i class="ph ph-x-circle" aria-hidden="true"></i> Perdue</button>
+                      onclick="declararerPerdue(<?= (int)$b['id'] ?>, <?= js_str($b['numero']) ?>)" title="Jamais retrouvée : déclarer perdue"><i class="ph ph-x-circle" aria-hidden="true"></i> Perdue</button>
               <?php endif; ?>
             </td>
           </tr>
@@ -1274,9 +1274,9 @@ endif;
             <?php if($is_gsb): ?>
             <td style="text-align:center;white-space:nowrap">
               <?php if($dem['statut']==='en_attente'): ?>
-              <button class="btn btn-success btn-sm" onclick="traiterDemande(<?= $dem['id'] ?>,'approuvee','<?= h($dem['bobine_num']) ?>')"><i class="ph ph-check-circle" aria-hidden="true"></i> Approuver</button>
+              <button class="btn btn-success btn-sm" onclick="traiterDemande(<?= $dem['id'] ?>,'approuvee',<?= js_str($dem['bobine_num']) ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Approuver</button>
               <button class="btn btn-sm" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5"
-                      onclick="traiterDemande(<?= $dem['id'] ?>,'refusee','<?= h($dem['bobine_num']) ?>')"><i class="ph ph-x-circle" aria-hidden="true"></i> Refuser</button>
+                      onclick="traiterDemande(<?= $dem['id'] ?>,'refusee',<?= js_str($dem['bobine_num']) ?>)"><i class="ph ph-x-circle" aria-hidden="true"></i> Refuser</button>
               <?php else: ?>
               <span style="font-size:12px;color:var(--muted)"><?= fmt_date($dem['traite_at'],'d/m') ?></span>
               <?php endif; ?>
@@ -1689,10 +1689,17 @@ async function saveEcart(){
   if(d.success){closeAllModals();toast('Ecart de '+(d.ecart>0?'+':'')+d.ecart+' films enregistre.');setTimeout(()=>location.reload(),1200);}
   else alert('Erreur : '+d.message);
 }
+/* Écarts affichés, par id : le bouton Résoudre ne transporte que l'id (le motif
+   saisi, écrit dans l'onclick, pouvait exécuter du code). */
+let ECARTS_AFFICHES={};
+function ouvrirResolutionEcart(id){
+  const ec=ECARTS_AFFICHES[id]; if(!ec)return;
+  openResoudre(ec.id,ec.numero,ec.ecart,ec.stock_physique,ec.stock_systeme,ec.motif||'');
+}
 function openResoudre(ecartId,num,ecartVal,physique,systeme,motif){
   document.getElementById('mResoudreId').value=ecartId;
   const color=ecartVal<0?'#e74c3c':'#27ae60';
-  document.getElementById('mResoudreInfo').innerHTML='<strong>'+num+'</strong> - Ecart : <strong style="color:'+color+'">'+(ecartVal>0?'+':'')+ecartVal+' films</strong><br>Physique: '+physique+' / Systeme: '+systeme+'<br><small>'+motif+'</small>';
+  document.getElementById('mResoudreInfo').innerHTML='<strong>'+echapper(num)+'</strong> - Ecart : <strong style="color:'+color+'">'+(ecartVal>0?'+':'')+(parseInt(ecartVal)||0)+' films</strong><br>Physique: '+(parseInt(physique)||0)+' / Systeme: '+(parseInt(systeme)||0)+'<br><small>'+echapper(motif)+'</small>';
   document.getElementById('mResoudreAjuster').checked=false;
   document.getElementById('mResoudreNotes').value='';
   openModal('modalResoudre');
@@ -1710,6 +1717,8 @@ async function chargerEcarts(){
   const d=await ap({action:'get_ecarts'});
   if(!d.success){document.getElementById('ecartsContent').innerHTML='<div style="color:#e74c3c">Erreur.</div>';return;}
   const ecarts=d.data.ecarts;
+  ECARTS_AFFICHES={};
+  ecarts.forEach(ec=>{ECARTS_AFFICHES[ec.id]=ec;});
   if(!ecarts.length){
     document.getElementById('ecartsContent').innerHTML='<div style="text-align:center;color:#27ae60;padding:40px;font-size:14px">✅ Aucun écart ouvert. Tout est conforme.</div>';
     return;
@@ -1730,7 +1739,7 @@ async function chargerEcarts(){
     html+=`<div style="margin-bottom:20px;background:white;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
       <div style="padding:12px 18px;background:${hasMissing?'#fff5f5':'#f0fdf4'};border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between">
         <div style="display:flex;align-items:center;gap:10px">
-          <strong style="font-family:'Montserrat',sans-serif;font-size:14px;color:#0d1f35">🏢 ${site}</strong>
+          <strong style="font-family:'Montserrat',sans-serif;font-size:14px;color:#0d1f35">🏢 ${echapper(site)}</strong>
           <span style="background:#e2e8f0;color:#64748b;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600">${nbEcarts} bobine${nbEcarts>1?'s':''} avec écart</span>
         </div>
         <div style="display:flex;gap:12px;font-size:12px">
@@ -1753,18 +1762,18 @@ async function chargerEcarts(){
       const c=ec.ecart<0?'#e74c3c':'#27ae60';
       const src={'inventaire':'📊 Inventaire','manuel':'✏️ Manuel','import':'📤 Import'}[ec.source]||ec.source;
       html+=`<tr style="border-top:1px solid #e2e8f0;background:${ec.ecart<0?'#fff8f8':'#f8fff8'}">
-        <td style="padding:9px 14px;font-family:monospace;font-weight:700;color:#0d1f35">${ec.numero}</td>
-        <td style="padding:9px 14px;text-align:center"><span style="background:#f1f5f9;padding:2px 7px;border-radius:4px;font-size:12px;font-weight:600">${ec.type_code||'—'}</span></td>
+        <td style="padding:9px 14px;font-family:monospace;font-weight:700;color:#0d1f35">${echapper(ec.numero)}</td>
+        <td style="padding:9px 14px;text-align:center"><span style="background:#f1f5f9;padding:2px 7px;border-radius:4px;font-size:12px;font-weight:600">${echapper(ec.type_code||'—')}</span></td>
         <td style="padding:9px 14px;text-align:right;font-family:'Montserrat',sans-serif;font-weight:700">${parseInt(ec.stock_systeme).toLocaleString('fr-FR')}</td>
         <td style="padding:9px 14px;text-align:right;font-family:'Montserrat',sans-serif;font-weight:700">${parseInt(ec.stock_physique).toLocaleString('fr-FR')}</td>
         <td style="padding:9px 14px;text-align:right;font-family:'Montserrat',sans-serif;font-size:16px;font-weight:800;color:${c}">${ec.ecart>0?'+':''}${ec.ecart}</td>
-        <td style="padding:9px 14px;font-size:12px;color:#64748b;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${ec.motif||''}">${ec.motif||'—'}</td>
-        <td style="padding:9px 14px;text-align:center;font-size:12px;color:#64748b">${ec.date_constat}</td>
+        <td style="padding:9px 14px;font-size:12px;color:#64748b;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${echapper(ec.motif||'')}">${echapper(ec.motif||'—')}</td>
+        <td style="padding:9px 14px;text-align:center;font-size:12px;color:#64748b">${echapper(ec.date_constat)}</td>
         <td style="padding:9px 14px;text-align:center">
           ${IS_COORD
             ? `<span style="font-size:12px;color:#94a3b8;font-style:italic">En attente GSB</span>`
             : `<button style="background:#eafaf1;color:#1e8449;border:1px solid #a9dfbf;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600"
-                       onclick="openResoudre(${ec.id},'${ec.numero}',${ec.ecart},${ec.stock_physique},${ec.stock_systeme},'${(ec.motif||'').replace(/'/g,"\\'")}')">✅ Résoudre</button>`}
+                       onclick="ouvrirResolutionEcart(${parseInt(ec.id)||0})">✅ Résoudre</button>`}
         </td>
       </tr>`;
     });

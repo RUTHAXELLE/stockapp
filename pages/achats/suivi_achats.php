@@ -167,7 +167,7 @@ function ach_suivi_render_zone(array $lignes, bool $can_edit, array $user): void
                 <?php endif; ?>
                 <?php if ($can_edit && $l['numero_da']): ?>
                   <button type="button" class="btn btn-secondary btn-sm" style="padding:2px 6px;font-size:11px" aria-label="Modifier le N° DA (administrateur)"
-                          onclick="suiviEditerDA(<?= (int)$l['id'] ?>, this, <?= json_encode($l['date_da']) ?>)"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>
+                          onclick="suiviEditerDA(<?= (int)$l['id'] ?>, this, <?= js_str($l['date_da']) ?>)"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>
                 <?php endif; ?>
               <?php else: ?>
               <div class="ref-cell">
@@ -177,7 +177,7 @@ function ach_suivi_render_zone(array $lignes, bool $can_edit, array $user): void
                 </div>
                 <div class="ref-input-row">
                   <button type="button" class="btn btn-primary btn-sm" onclick="suiviSaisirDA(<?= (int)$l['id'] ?>)">OK</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick='suiviAppliquerLotDA(<?= (int)$l['feb_id'] ?>, <?= json_encode($l['lot'], JSON_HEX_APOS|JSON_HEX_QUOT) ?>, <?= (int)$l['id'] ?>)'>Appliquer à tout le lot</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick='suiviAppliquerLotDA(<?= (int)$l['feb_id'] ?>, <?= json_encode($l['lot'], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>, <?= (int)$l['id'] ?>)'>Appliquer à tout le lot</button>
                 </div>
               </div>
               <?php endif; ?>
@@ -200,7 +200,7 @@ function ach_suivi_render_zone(array $lignes, bool $can_edit, array $user): void
                 </div>
                 <div class="ref-input-row">
                   <button type="button" class="btn btn-primary btn-sm" onclick="suiviSaisirBC(<?= (int)$l['id'] ?>)">OK</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick='suiviAppliquerLotBC(<?= (int)$l['feb_id'] ?>, <?= json_encode($l['lot'], JSON_HEX_APOS|JSON_HEX_QUOT) ?>, <?= (int)$l['id'] ?>)'>Appliquer au lot</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick='suiviAppliquerLotBC(<?= (int)$l['feb_id'] ?>, <?= json_encode($l['lot'], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>, <?= (int)$l['id'] ?>)'>Appliquer au lot</button>
                 </div>
               </div>
               <?php endif; ?>
@@ -361,8 +361,8 @@ function suiviEditerDA(suivi_id, btn, dateActuelle) {
   const cell = btn.closest('td');
   const actuel = cell.childNodes[0].textContent.trim();
   cell.innerHTML = `<div class="ref-cell"><div class="ref-input-row">
-    <input type="text" id="da-${suivi_id}" value="${actuel === '—' ? '' : actuel}">
-    <input type="date" id="dadate-${suivi_id}" class="date-input" value="${dateActuelle || ''}" title="Date de la DA">
+    <input type="text" id="da-${suivi_id}" value="${echapper(actuel === '—' ? '' : actuel)}">
+    <input type="date" id="dadate-${suivi_id}" class="date-input" value="${echapper(dateActuelle || '')}" title="Date de la DA">
     <button type="button" class="btn btn-primary btn-sm" onclick="suiviSaisirDA(${suivi_id})">OK</button>
   </div></div>`;
 }

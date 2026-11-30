@@ -511,11 +511,11 @@ include __DIR__ . '/../templates/header.php';
           <td style="text-align:center;white-space:nowrap">
             <div style="display:flex;gap:4px;justify-content:center">
             <?php if($is_sup && $cmd['statut']==='en_attente'): ?>
-              <button class="btn btn-primary btn-sm" onclick="valider(<?= $cmd['id'] ?>,'<?= h($cmd['numero']) ?>')"><i class="ph ph-check-circle" aria-hidden="true"></i> Valider</button>
-              <button class="btn btn-danger btn-sm"  onclick="rejeter(<?= $cmd['id'] ?>,'<?= h($cmd['numero']) ?>')"><i class="ph ph-x-circle" aria-hidden="true"></i> Rejeter</button>
+              <button class="btn btn-primary btn-sm" onclick="valider(<?= $cmd['id'] ?>,<?= js_str($cmd['numero']) ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Valider</button>
+              <button class="btn btn-danger btn-sm"  onclick="rejeter(<?= $cmd['id'] ?>,<?= js_str($cmd['numero']) ?>)"><i class="ph ph-x-circle" aria-hidden="true"></i> Rejeter</button>
             <?php endif; ?>
             <?php if($is_gsb && $cmd['statut']==='valide'): ?>
-              <button class="btn btn-primary btn-sm" onclick="ouvrirPreparation(<?= $cmd['id'] ?>,'<?= h($cmd['numero']) ?>','<?= h($cmd['type_bobine']) ?>','<?= $cmd['site_id'] ?>')"><i class="ph ph-film-strip" aria-hidden="true"></i> Préparer</button>
+              <button class="btn btn-primary btn-sm" onclick="ouvrirPreparation(<?= $cmd['id'] ?>,<?= js_str($cmd['numero']) ?>,<?= js_str($cmd['type_bobine']) ?>,'<?= $cmd['site_id'] ?>')"><i class="ph ph-film-strip" aria-hidden="true"></i> Préparer</button>
             <?php endif; ?>
             <?php if($cmd['statut']==='expedie' && ($is_coord || $is_gsb)): ?>
               <button class="btn btn-success btn-sm" onclick="confirmerReception(<?= $cmd['id'] ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Réceptionner</button>
@@ -525,7 +525,7 @@ include __DIR__ . '/../templates/header.php';
                       onclick="annuler(<?= $cmd['id'] ?>)"><i class="ph ph-x" aria-hidden="true"></i></button>
             <?php endif; ?>
             <?php if(in_array($cmd['statut'],['expedie','recu']) && $cmd['nb_bobines']>0): ?>
-              <button class="detail-btn" onclick="voirDetailCommande(<?= $cmd['id'] ?>,'<?= h($cmd['numero']) ?>')">
+              <button class="detail-btn" onclick="voirDetailCommande(<?= $cmd['id'] ?>,<?= js_str($cmd['numero']) ?>)">
                 <i class="ph-duotone ph-eye"></i> Détails
               </button>
             <?php endif; ?>

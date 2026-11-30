@@ -102,7 +102,7 @@ include __DIR__ . '/../templates/header.php';
           <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:8px;background:#e8f8f5;color:#16a085;margin-left:auto">dept lié</span>
         <?php endif; ?>
       </div>
-      <select class="dr-select" onchange="drSaveDept('<?= h($r['code']) ?>', this.value, this)">
+      <select class="dr-select" onchange="drSaveDept(<?= js_str($r['code']) ?>, this.value, this)">
         <option value="">— Aucun département lié —</option>
         <?php foreach ($depts as $d): ?>
         <option value="<?= $d['id'] ?>" <?= (string)$r['departement_id'] === (string)$d['id'] ? 'selected' : '' ?>>

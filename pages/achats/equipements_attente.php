@@ -244,7 +244,7 @@ include __DIR__ . '/../../templates/header.php';
         <?php if ($can_proposer): ?>
         <td>
           <button type="button" class="btn btn-primary btn-sm"
-                  onclick='eaOuvrir(<?= json_encode(["id"=>(int)$e["id"], "nsi"=>$e["numero_serie_interne"], "nomenclature"=>$e["nomenclature_libelle"], "valeur"=>(float)$e["prix_achat"], "departement_id"=>(int)($e["departement_id"] ?? 0), "departement"=>$e["departement_label"]], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>)'>
+                  onclick='eaOuvrir(<?= json_encode(["id"=>(int)$e["id"], "nsi"=>$e["numero_serie_interne"], "nomenclature"=>$e["nomenclature_libelle"], "valeur"=>(float)$e["prix_achat"], "departement_id"=>(int)($e["departement_id"] ?? 0), "departement"=>$e["departement_label"]], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP|JSON_UNESCAPED_UNICODE) ?>)'>
             Affecter
           </button>
         </td>
@@ -309,7 +309,7 @@ include __DIR__ . '/../../templates/header.php';
         <td><?= fmt_number((float)$e['prix_achat']) ?> XOF</td>
         <td>
           <button type="button" class="btn btn-primary btn-sm"
-                  onclick='etOuvrir(<?= (int)$e["id"] ?>, <?= json_encode($e["numero_serie_interne"], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                  onclick='etOuvrir(<?= (int)$e["id"] ?>, <?= json_encode($e["numero_serie_interne"], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
             Confirmer la réception
           </button>
         </td>

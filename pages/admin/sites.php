@@ -747,17 +747,17 @@ $type_colors = [
                 <i class="ph-duotone ph-pencil-simple"></i>
               </button>
               <?php if ($s['actif']): ?>
-              <button class="action-btn warn" onclick="toggleActif(<?= $s['id'] ?>,'deactivate','<?= h($s['nom']) ?>')" title="Désactiver">
+              <button class="action-btn warn" onclick="toggleActif(<?= $s['id'] ?>,'deactivate',<?= js_str($s['nom']) ?>)" title="Désactiver">
                 <i class="ph-duotone ph-toggle-right"></i>
               </button>
               <?php else: ?>
-              <button class="action-btn success" onclick="toggleActif(<?= $s['id'] ?>,'reactivate','<?= h($s['nom']) ?>')" title="Réactiver">
+              <button class="action-btn success" onclick="toggleActif(<?= $s['id'] ?>,'reactivate',<?= js_str($s['nom']) ?>)" title="Réactiver">
                 <i class="ph-duotone ph-toggle-left"></i>
               </button>
               <?php endif; ?>
               <?php endif; ?>
               <?php if (can('sites','can_delete')): ?>
-              <button class="action-btn danger" onclick="hardDelete(<?= $s['id'] ?>,'<?= h($s['nom']) ?>')" title="Supprimer définitivement">
+              <button class="action-btn danger" onclick="hardDelete(<?= $s['id'] ?>,<?= js_str($s['nom']) ?>)" title="Supprimer définitivement">
                 <i class="ph-duotone ph-trash"></i>
               </button>
               <?php endif; ?>
@@ -1054,18 +1054,18 @@ function viewS(id){
     document.getElementById('sdT').textContent=r.code+' — '+r.nom;
     const equips=r.equip_par_type.map(e=>`
       <div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)">
-        <span style="font-size:12px;font-weight:700;background:var(--lighter);border:1px solid var(--border);border-radius:5px;padding:2px 6px">${e.code}</span>
-        <span style="flex:1;font-size:13px">${e.libelle}</span>
-        <span style="font-family:'Plus Jakarta Sans',sans-serif;font-size:18px;font-weight:800;color:var(--navy)">${e.total}</span>
+        <span style="font-size:12px;font-weight:700;background:var(--lighter);border:1px solid var(--border);border-radius:5px;padding:2px 6px">${echapper(e.code)}</span>
+        <span style="flex:1;font-size:13px">${echapper(e.libelle)}</span>
+        <span style="font-family:'Plus Jakarta Sans',sans-serif;font-size:18px;font-weight:800;color:var(--navy)">${parseInt(e.total)||0}</span>
       </div>`).join('')||'<p style="color:var(--muted);font-size:13px">Aucun équipement.</p>';
     const users=r.utilisateurs.map(u=>`
       <div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--border)">
-        <div class="resp-avatar">${u.nom.split(' ').map(w=>w[0]).join('').substring(0,2).toUpperCase()}</div>
-        <div><div style="font-size:13px;font-weight:500">${u.nom}</div><div style="font-size:12px;color:var(--muted)">${u.email} · ${u.role}</div></div>
+        <div class="resp-avatar">${echapper(String(u.nom||'').split(' ').map(w=>w[0]||'').join('').substring(0,2).toUpperCase())}</div>
+        <div><div style="font-size:13px;font-weight:500">${echapper(u.nom)}</div><div style="font-size:12px;color:var(--muted)">${echapper(u.email)} · ${echapper(u.role)}</div></div>
       </div>`).join('')||'<p style="color:var(--muted);font-size:13px">Aucun utilisateur.</p>';
     document.getElementById('sdB').innerHTML=`
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px 18px;margin-bottom:18px">
-        ${[['Code',r.code],['Type',r.type],['Opération',r.operation==='reimmat_post'?'Re-Immatriculation':'Primo'],['Ville',r.ville||'—'],['Responsable',r.responsable_nom||'—'],['Adresse',r.adresse||'—'],['Statut',r.actif==1?'<i class="ph ph-check-circle" aria-hidden="true"></i> Actif':'<i class="ph ph-x-circle" aria-hidden="true"></i> Inactif']].map(([l,v])=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)"><div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px">${l}</div><div style="font-size:13px">${v}</div></div>`).join('')}
+        ${[['Code',echapper(r.code)],['Type',echapper(r.type)],['Opération',r.operation==='reimmat_post'?'Re-Immatriculation':'Primo'],['Ville',echapper(r.ville||'—')],['Responsable',echapper(r.responsable_nom||'—')],['Adresse',echapper(r.adresse||'—')],['Statut',r.actif==1?'<i class="ph ph-check-circle" aria-hidden="true"></i> Actif':'<i class="ph ph-x-circle" aria-hidden="true"></i> Inactif']].map(([l,v])=>`<div style="padding:6px 0;border-bottom:1px solid var(--border)"><div style="font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px">${l}</div><div style="font-size:13px">${v}</div></div>`).join('')}
       </div>
       <h4 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:13px;margin-bottom:8px">Équipements (${r.equip_par_type.reduce((s,e)=>s+parseInt(e.total),0)})</h4>
       ${equips}
@@ -1198,9 +1198,9 @@ function saveCfg(type){
         <td style="font-size:12px;color:var(--muted)"><?= fmt_datetime($si['derniere_apparition']) ?></td>
         <td style="text-align:center">
           <div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap">
-            <button class="btn btn-primary btn-sm" onclick="ouvrirLierSite(<?= $si['id'] ?>,'<?= h($si['nom_emuci']) ?>')"><i class="ph ph-link" aria-hidden="true"></i> Lier</button>
-            <button class="btn btn-secondary btn-sm" onclick="ouvrirCreerDepuisEmuci(<?= $si['id'] ?>,'<?= h($si['nom_emuci']) ?>')"><i class="ph ph-plus" aria-hidden="true"></i> Créer</button>
-            <button class="btn btn-sm" style="background:#F1F5F9;color:#64748B;border:1.5px solid #E2E8F0" onclick="ignorerSiteEmuci(<?= $si['id'] ?>,'<?= h($si['nom_emuci']) ?>')">Ignorer</button>
+            <button class="btn btn-primary btn-sm" onclick="ouvrirLierSite(<?= $si['id'] ?>,<?= js_str($si['nom_emuci']) ?>)"><i class="ph ph-link" aria-hidden="true"></i> Lier</button>
+            <button class="btn btn-secondary btn-sm" onclick="ouvrirCreerDepuisEmuci(<?= $si['id'] ?>,<?= js_str($si['nom_emuci']) ?>)"><i class="ph ph-plus" aria-hidden="true"></i> Créer</button>
+            <button class="btn btn-sm" style="background:#F1F5F9;color:#64748B;border:1.5px solid #E2E8F0" onclick="ignorerSiteEmuci(<?= $si['id'] ?>,<?= js_str($si['nom_emuci']) ?>)">Ignorer</button>
           </div>
         </td>
       </tr>

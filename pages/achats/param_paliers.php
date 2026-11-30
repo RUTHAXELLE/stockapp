@@ -174,7 +174,7 @@ include __DIR__ . '/../../templates/header.php';
         <?php if ($can_edit): ?>
         <td style="display:flex;gap:8px">
           <button type="button" class="btn btn-secondary btn-sm" aria-label="Modifier <?= h($p['libelle']) ?>"
-                  onclick='achOpenEdit(<?= json_encode($p, JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                  onclick='achOpenEdit(<?= json_encode($p, JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
             <i class="ph ph-pencil-simple" aria-hidden="true"></i>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" aria-label="<?= $p['actif'] ? 'Désactiver' : 'Réactiver' ?> <?= h($p['libelle']) ?>"

@@ -208,7 +208,7 @@ include __DIR__ . '/../../templates/header.php';
           <?php if ($can_edit): ?>
           <td style="display:flex;gap:8px">
             <button type="button" class="btn btn-secondary btn-sm" aria-label="Modifier <?= h($f['libelle']) ?>"
-                    onclick='achOpenEdit("famille", <?= json_encode($f, JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                    onclick='achOpenEdit("famille", <?= json_encode($f, JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
               <i class="ph ph-pencil-simple" aria-hidden="true"></i>
             </button>
             <button type="button" class="btn btn-secondary btn-sm" aria-label="<?= $f['actif'] ? 'Désactiver' : 'Réactiver' ?> <?= h($f['libelle']) ?>"
@@ -216,7 +216,7 @@ include __DIR__ . '/../../templates/header.php';
               <i class="ph <?= $f['actif'] ? 'ph-prohibit' : 'ph-check-circle' ?>" aria-hidden="true"></i>
             </button>
             <button type="button" class="btn btn-secondary btn-sm" aria-label="Supprimer <?= h($f['libelle']) ?>"
-                    onclick='achSupprimerFamille(<?= $f['id'] ?>, <?= json_encode($f['libelle'], JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                    onclick='achSupprimerFamille(<?= $f['id'] ?>, <?= json_encode($f['libelle'], JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
               <i class="ph ph-trash" aria-hidden="true"></i>
             </button>
           </td>
@@ -254,7 +254,7 @@ include __DIR__ . '/../../templates/header.php';
           <?php if ($can_edit): ?>
           <td style="display:flex;gap:8px">
             <button type="button" class="btn btn-secondary btn-sm" aria-label="Modifier <?= h($t['libelle']) ?>"
-                    onclick='achOpenEdit("type", <?= json_encode($t, JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                    onclick='achOpenEdit("type", <?= json_encode($t, JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
               <i class="ph ph-pencil-simple" aria-hidden="true"></i>
             </button>
             <button type="button" class="btn btn-secondary btn-sm" aria-label="<?= $t['actif'] ? 'Désactiver' : 'Réactiver' ?> <?= h($t['libelle']) ?>"

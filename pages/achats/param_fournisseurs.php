@@ -266,11 +266,11 @@ include __DIR__ . '/../../templates/header.php';
         <?php if ($can_edit): ?>
         <td style="display:flex;gap:8px">
           <button type="button" class="btn btn-secondary btn-sm" title="Documents" aria-label="Voir les documents de <?= h($f['raison_sociale']) ?>"
-                  onclick='achOuvrirDocs(<?= json_encode($f, JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                  onclick='achOuvrirDocs(<?= json_encode($f, JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
             <i class="ph ph-folder-open" aria-hidden="true"></i>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" title="Modifier" aria-label="Modifier <?= h($f['raison_sociale']) ?>"
-                  onclick='achOpenEdit(<?= json_encode($f, JSON_HEX_APOS|JSON_HEX_QUOT) ?>)'>
+                  onclick='achOpenEdit(<?= json_encode($f, JSON_HEX_APOS|JSON_HEX_QUOT|JSON_HEX_AMP) ?>)'>
             <i class="ph ph-pencil-simple" aria-hidden="true"></i>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" title="<?= $f['actif'] ? 'Désactiver' : 'Réactiver' ?>"

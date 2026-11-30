@@ -319,10 +319,10 @@ $role_palette = ['#1B75BC','#E67E22','#27AE60','#8E44AD','#C0392B','#16A085','#B
             <button class="btn btn-secondary btn-sm" onclick="viewU(<?= $r['id'] ?>)" title="Voir"><i class="ph ph-eye" aria-hidden="true"></i></button>
             <?php if(can('users','can_update') && ($user['role_slug']==='superadmin' || $r['role_slug']!=='superadmin')): ?>
             <button class="btn btn-secondary btn-sm" onclick="editU(<?= $r['id'] ?>)" title="Modifier"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>
-            <button class="btn btn-secondary btn-sm" onclick="resetPwd(<?= $r['id'] ?>,'<?= h($r['prenom'].' '.$r['nom']) ?>')" title="Reset MDP"><i class="ph ph-key" aria-hidden="true"></i></button>
+            <button class="btn btn-secondary btn-sm" onclick="resetPwd(<?= $r['id'] ?>,<?= js_str($r['prenom'].' '.$r['nom']) ?>)" title="Reset MDP"><i class="ph ph-key" aria-hidden="true"></i></button>
             <?php if($r['id']!==$user['id']): ?>
             <button class="btn <?= $r['actif']?'btn-danger':'btn-success' ?> btn-sm"
-                    onclick="toggleActif(<?= $r['id'] ?>,<?= $r['actif']?0:1 ?>,'<?= h($r['prenom'].' '.$r['nom']) ?>')"
+                    onclick="toggleActif(<?= $r['id'] ?>,<?= $r['actif']?0:1 ?>,<?= js_str($r['prenom'].' '.$r['nom']) ?>)"
                     title="<?= $r['actif']?'Désactiver':'Activer' ?>">
               <?= $r['actif']?'<i class="ph ph-prohibit" aria-hidden="true"></i>':'<i class="ph ph-check-circle" aria-hidden="true"></i>' ?>
             </button>
@@ -516,17 +516,17 @@ function viewU(id){
     document.getElementById('udT').textContent=r.prenom+' '+r.nom;
     document.getElementById('udB').innerHTML=`
       <div style="text-align:center;margin-bottom:20px">
-        <div style="width:72px;height:72px;border-radius:50%;background:var(--navy);display:flex;align-items:center;justify-content:center;color:white;font-size:26px;font-weight:700;margin:0 auto 12px">${r.prenom[0]}${r.nom[0]}</div>
-        <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:18px;font-weight:700">${r.prenom} ${r.nom}</div>
-        <span class="role-badge ${r.role_slug}" style="margin-top:6px;display:inline-block">${r.role_slug}</span>
+        <div style="width:72px;height:72px;border-radius:50%;background:var(--navy);display:flex;align-items:center;justify-content:center;color:white;font-size:26px;font-weight:700;margin:0 auto 12px">${echapper((r.prenom||' ')[0])}${echapper((r.nom||' ')[0])}</div>
+        <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:18px;font-weight:700">${echapper(r.prenom)} ${echapper(r.nom)}</div>
+        <span class="role-badge ${echapper(r.role_slug)}" style="margin-top:6px;display:inline-block">${echapper(r.role_slug)}</span>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 20px">
-        ${[['Email',r.email],['Téléphone',r.telephone||'—'],['Site',r.site_nom||'—'],
+        ${[['Email',echapper(r.email)],['Téléphone',echapper(r.telephone||'—')],['Site',echapper(r.site_nom||'—')],
            ['Statut',r.actif==1?'<i class="ph ph-check-circle" aria-hidden="true"></i> Actif':'<i class="ph ph-x-circle" aria-hidden="true"></i> Inactif'],
-           ['Dernière connexion',r.last_login||'Jamais'],
-           ['Actions réalisées',r.nb_actions+' actions'],
-           ['Équipements assignés',r.nb_equips+' équipement(s)'],
-           ['Créé le',r.created_at]
+           ['Dernière connexion',echapper(r.last_login||'Jamais')],
+           ['Actions réalisées',(parseInt(r.nb_actions)||0)+' actions'],
+           ['Équipements assignés',(parseInt(r.nb_equips)||0)+' équipement(s)'],
+           ['Créé le',echapper(r.created_at)]
           ].map(([l,v])=>`<div style="padding:7px 0;border-bottom:1px solid var(--border)">
             <div style="font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">${l}</div>
             <div style="font-size:13.5px">${v}</div></div>`).join('')}

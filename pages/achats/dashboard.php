@@ -236,6 +236,7 @@ function dashPost(data) {
   Object.entries(data).forEach(([k, v]) => fd.append(k, v));
   return fetch(window.location.href, { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: fd }).then(r => r.json());
 }
+let DASH_ALERTES = [];
 function dashOuvrirAlerte(type, titre) {
   document.getElementById('alerte-modal-title').textContent = titre;
   document.getElementById('alerte-modal-body').innerHTML = '<div class="ach-empty">Chargement…</div>';
@@ -251,8 +252,11 @@ function dashOuvrirAlerte(type, titre) {
                : type === 'suivi' ? 'FEB;Article;Demandeur;Département;Écart'
                : 'FEB;Objet;Demandeur;Département;Détail';
     const ths = head.split(';').map(h => `<th>${h}</th>`).join('');
+    // La ligne ne transporte que son rang : l'objet en JSON dans l'onclick
+    // laissait une apostrophe saisie fermer l'attribut.
+    DASH_ALERTES = rows;
     document.getElementById('alerte-modal-body').innerHTML = `<div style="overflow-x:auto"><table class="ach-table"><thead><tr>${ths}</tr></thead><tbody>` +
-      rows.map(r => `<tr class="clic" onclick='dashDetailFeb(${JSON.stringify(r)})'>${cols(r)}</tr>`).join('') +
+      rows.map((r, i) => `<tr class="clic" onclick="dashDetailFeb(DASH_ALERTES[${i}])">${cols(r)}</tr>`).join('') +
       '</tbody></table></div>';
   });
 }

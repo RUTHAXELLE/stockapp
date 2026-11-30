@@ -159,13 +159,13 @@ include __DIR__ . '/../templates/header.php';
           </div>
         </div>
         <div class="dt-acts">
-          <a class="dt-act dt-act-edit" onclick="dtOpen('<?= h($t['code']) ?>')">
+          <a class="dt-act dt-act-edit" onclick="dtOpen(<?= js_str($t['code']) ?>)">
             <i class="ph-duotone ph-pencil-simple"></i> Modifier</a>
           <?php if ($t['actif']): ?>
-            <a class="dt-act dt-act-off" onclick="dtToggle('<?= h($t['code']) ?>', 0)">
+            <a class="dt-act dt-act-off" onclick="dtToggle(<?= js_str($t['code']) ?>, 0)">
               <i class="ph-duotone ph-prohibit"></i> Désactiver</a>
           <?php else: ?>
-            <a class="dt-act dt-act-on" onclick="dtToggle('<?= h($t['code']) ?>', 1)">
+            <a class="dt-act dt-act-on" onclick="dtToggle(<?= js_str($t['code']) ?>, 1)">
               <i class="ph-duotone ph-check-circle"></i> Activer</a>
           <?php endif; ?>
         </div>
