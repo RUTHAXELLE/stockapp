@@ -325,7 +325,7 @@ function saveN(){
   }).then(d=>{
     btn.disabled=false; btn.textContent='💾 Enregistrer';
     if(d.success){toast(d.message,'success');closeMN();setTimeout(()=>location.reload(),800);}
-    else document.getElementById('mNAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('mNAlert', d.message, 'danger');
   });
 }
 function delN(id,code){

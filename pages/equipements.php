@@ -1152,7 +1152,7 @@ async function confirmerCycle(btn){
   btn.disabled = true;
   const d = await ap({action:'changer_statut', id:cycleCible.id, statut:cycleCible.statut, note, agent_id: ag && cycleCible.statut === 'en_utilisation' ? ag.value : ''});
   btn.disabled = false;
-  if (!d.success) { alerte.innerHTML = '<div class="alert alert-danger">' + (d.message || 'Erreur') + '</div>'; return; }
+  if (!d.success) { afficherAlerte(alerte, d.message, 'danger'); return; }
   fermerCycle();
   if (typeof toast === 'function') toast(d.message, 'success');
   setTimeout(() => location.reload(), 700);
@@ -1414,8 +1414,7 @@ async function sauvegarder(){
       fermerModal();
       setTimeout(() => location.reload(), 800);
     } else {
-      document.getElementById('eAlert').innerHTML =
-        `<div class="alert alert-danger">${d.message}</div>`;
+      afficherAlerte('eAlert', d.message, 'danger');
     }
   } catch(err) {
     document.getElementById('eAlert').innerHTML =

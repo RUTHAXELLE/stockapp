@@ -1308,7 +1308,7 @@ function saveRec(){
     notes:document.getElementById('recNotes').value,
   }).then(d=>{
     if(d.success){toast(d.message,'success');resetRec();setTimeout(()=>location.reload(),800);}
-    else document.getElementById('recAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('recAlert', d.message, 'danger');
   });
 }
 function resetDist(){
@@ -1344,7 +1344,7 @@ function saveDist(){
     .then(r=>r.json()).then(d=>{
       btn.disabled=false; btn.innerHTML='<i class="ph-duotone ph-arrow-up"></i> Valider la distribution';
       if(d.success){toast(d.message,'success');resetDist();setTimeout(()=>location.reload(),800);}
-      else document.getElementById('distAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+      else afficherAlerte('distAlert', d.message, 'danger');
     }).catch(()=>{btn.disabled=false;btn.innerHTML='<i class="ph-duotone ph-arrow-up"></i> Valider';document.getElementById('distAlert').innerHTML='<div class="alert alert-danger">Erreur réseau.</div>';});
 }
 document.getElementById('distFichierBL').addEventListener('change',function(){
@@ -1373,7 +1373,7 @@ function saveArticle(){
   }).then(d=>{
     btn.disabled=false;
     if(d.success){toast(d.message,'success');closeMA();setTimeout(()=>location.reload(),800);}
-    else document.getElementById('mAAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('mAAlert', d.message, 'danger');
   });
 }
 function viewArticle(id){

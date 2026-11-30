@@ -3605,7 +3605,7 @@ function savePoint(){
       document.getElementById('mPoint').classList.remove('open');
       setTimeout(()=>location.reload(),900);
     } else {
-      document.getElementById('pAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+      afficherAlerte('pAlert', d.message, 'danger');
       document.getElementById('pAlert').scrollIntoView({behavior:'smooth', block:'center'});
     }
   }).catch(err=>{
@@ -4033,7 +4033,7 @@ async function ouvrirComparaisonOptoplate(id, date){
 
   const d = await ap({action:'comparer_optoplate', point_id:id});
   if(!d.success){
-    document.getElementById('comp-body').innerHTML = `<div class="alert alert-danger">${d.message}</div>`;
+    afficherAlerte('comp-body', d.message, 'danger');
     document.getElementById('comp-footer').innerHTML = `<button class="btn btn-secondary" onclick="document.getElementById('mCompOpto').classList.remove('open')">Fermer</button>`;
     return;
   }

@@ -332,7 +332,7 @@ async function saveAff(){
     const d = await r.json();
     btn.disabled=false; btn.textContent='✅ Valider l\'affectation';
     if(d.success){toast(d.message,'success');resetAff();setTimeout(()=>location.reload(),1000);}
-    else document.getElementById('affAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('affAlert', d.message, 'danger');
   } catch(e){
     btn.disabled=false; btn.textContent='✅ Valider l\'affectation';
     document.getElementById('affAlert').innerHTML='<div class="alert alert-danger">Erreur réseau.</div>';

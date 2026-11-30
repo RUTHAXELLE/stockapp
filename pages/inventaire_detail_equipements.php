@@ -888,7 +888,7 @@ function toast(msg,type='success'){
   if(!t){t=document.createElement('div');t.id='toast-live';t.setAttribute('role','status');t.setAttribute('aria-live','polite');t.setAttribute('aria-atomic','true');document.body.appendChild(t);}
   clearTimeout(t._hideTimer);
   t.style.cssText=`position:fixed;top:20px;right:20px;z-index:9999;padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.15);background:${type==='success'?'#27ae60':'#e74c3c'};color:white;max-width:380px`;
-  t.innerHTML=msg; t._hideTimer=setTimeout(()=>{t.style.display='none';},3500);
+  t.textContent=msg; t._hideTimer=setTimeout(()=>{t.style.display='none';},3500);
 }
 
 function majEtat(id, val, saved){

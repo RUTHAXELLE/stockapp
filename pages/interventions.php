@@ -462,7 +462,7 @@ async function envoyerDemande(){
       fermer('Demande');
       setTimeout(()=>location.reload(), 800);
     } else {
-      alertEl.innerHTML = `<div class="alert alert-danger">${d.message}</div>`;
+      afficherAlerte(alertEl, d.message, 'danger');
     }
   } catch(err) {
     alertEl.innerHTML = '<div class="alert alert-danger">Erreur réseau. Réessayez.</div>';

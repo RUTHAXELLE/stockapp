@@ -1023,7 +1023,7 @@ function saveS(){
   }).then(d=>{
     btn.disabled=false;btn.textContent='Enregistrer';
     if(d.success){toast(d.message,'success');closeMX('mS');setTimeout(()=>location.reload(),700);}
-    else document.getElementById('mSAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('mSAlert', d.message, 'danger');
   });
 }
 
@@ -1107,7 +1107,7 @@ function calcCapa(type){
   const pc=capaParams();
   if(!pc.etats||(!pc.sites&&pc.sans_site!=='1')){document.getElementById('capaResult').innerHTML='<div class="alert alert-warning">Choisissez au moins un état et un site source (ou les équipements sans site).</div>';return;}
   ap(Object.assign({action:'calc_capacite',type_site:type},pc)).then(d=>{
-    if(!d.success){document.getElementById('capaResult').innerHTML=`<div class="alert alert-warning">${d.message}</div>`;return;}
+    if(!d.success){afficherAlerte('capaResult', d.message, 'warning');return;}
     const{nb_sites,details}=d.data;
     const col=nb_sites===0?'#e74c3c':nb_sites<=2?'#f39c12':'#27ae60';
     const rows=details.map(r=>{
@@ -1260,7 +1260,7 @@ async function confirmerLier(){
   if(!sid){document.getElementById('alertLierEmuci').innerHTML='<div class="alert alert-danger">Sélectionnez un site.</div>';return;}
   const d=await apSite({action:'lier_site_emuci',inconnu_id:document.getElementById('lierId').value,decision:'lier',site_id:sid});
   if(d.success){toast(d.message,'success');document.getElementById('modalLierEmuci').style.display='none';setTimeout(()=>location.reload(),700);}
-  else document.getElementById('alertLierEmuci').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertLierEmuci', d.message, 'danger');
 }
 function ouvrirCreerDepuisEmuci(id,nom){document.getElementById('creerId').value=id;document.getElementById('creerNomEmuci').textContent=nom;document.getElementById('creerNom').value=nom;document.getElementById('alertCreerEmuci').innerHTML='';document.getElementById('modalCreerEmuci').style.display='flex';}
 async function confirmerCreerEmuci(){
@@ -1268,7 +1268,7 @@ async function confirmerCreerEmuci(){
   if(!nom){document.getElementById('alertCreerEmuci').innerHTML='<div class="alert alert-danger">Nom obligatoire.</div>';return;}
   const d=await apSite({action:'lier_site_emuci',inconnu_id:document.getElementById('creerId').value,decision:'creer',nom_nouveau:nom,type_nouveau:document.getElementById('creerType').value});
   if(d.success){toast(d.message,'success');document.getElementById('modalCreerEmuci').style.display='none';setTimeout(()=>location.reload(),700);}
-  else document.getElementById('alertCreerEmuci').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertCreerEmuci', d.message, 'danger');
 }
 async function ignorerSiteEmuci(id,nom){
   if(!confirm(`Ignorer le site EMUCI "${nom}" ?`))return;

@@ -358,7 +358,7 @@ async function creer(){
   const d=await ap({action:'creer',site_id:site,date,type:document.getElementById('fType').value,notes:document.getElementById('fNotes').value});
   btn.disabled=false;btn.textContent='🚀 Créer';
   if(d.success){toast(`Inventaire créé — ${d.data.nb} équipement(s)`);fermer();setTimeout(()=>location.href=`inventaire_detail_equipements.php?id=${d.data.id}`,600);}
-  else document.getElementById('mAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('mAlert', d.message, 'danger');
 }
 async function valider(id){
   if(!confirm('Valider cet inventaire ? Les équipements manquants seront enregistrés comme écart à investiguer.'))return;

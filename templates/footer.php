@@ -346,7 +346,7 @@ function toast(msg, type = 'success') {
   }
   clearTimeout(t._hideTimer);
   t.className = `toast toast-${type}`;
-  t.innerHTML = msg;
+  t.textContent = msg;   // texte, jamais du HTML : le message peut contenir une saisie
   setTimeout(() => t.classList.add('show'), neuf ? 10 : 0);
   t._hideTimer = setTimeout(() => t.classList.remove('show'), 3500);
 }

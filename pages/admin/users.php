@@ -549,7 +549,7 @@ function savePwd(){
   alertBox.innerHTML='';
   ap({action:'reset_pwd',id:document.getElementById('pwdUId').value,pwd:p1}).then(d=>{
     if(d.success){toast(d.message,'success');document.getElementById('mPwd').classList.remove('open');}
-    else document.getElementById('pwdAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('pwdAlert', d.message, 'danger');
   });
 }
 

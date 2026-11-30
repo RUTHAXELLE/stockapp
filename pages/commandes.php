@@ -4036,7 +4036,7 @@ async function confirmerCorrection() {
   }));
   const d = await ap({action:'resoumettre_commande', cmd_id: currentCorrectionId, lignes: JSON.stringify(lignesData)});
   if (d.success) { toast(d.message,'success'); fermer('Correction'); setTimeout(()=>location.reload(),800); }
-  else document.getElementById('alertCorrection').innerHTML = `<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertCorrection', d.message, 'danger');
 }
 
 // ── Nouvelle commande
@@ -4148,7 +4148,7 @@ async function envoyerCommande(){
   if(!siteId||siteId==='0'){document.getElementById('alertNouvelle').innerHTML='<div class="alert alert-danger">Sélectionnez un site.</div>';return;}
   const d=await ap({action:'creer_commande',lignes:JSON.stringify(lignes),notes:document.getElementById('cmdNotes').value,site_id:siteId});
   if(d.success){toast(d.message,'success');fermer('Nouvelle');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertNouvelle').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertNouvelle', d.message, 'danger');
 }
 
 // ── Validation superviseur
@@ -4207,7 +4207,7 @@ async function confirmerValidation(){
   });
   const d=await ap({action:'valider_commande',cmd_id:currentCmdId,lignes:JSON.stringify(lignesData)});
   if(d.success){toast(d.message,'success');fermer('Validation');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertValidation').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertValidation', d.message, 'danger');
 }
 
 // ── Rejet global
@@ -4223,7 +4223,7 @@ async function confirmerRejet(){
   if(!motif){document.getElementById('alertRejet').innerHTML='<div class="alert alert-danger">Motif obligatoire.</div>';return;}
   const d=await ap({action:'rejeter_commande',cmd_id:currentRejetId,motif});
   if(d.success){toast(d.message,'success');fermer('Rejet');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertRejet').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertRejet', d.message, 'danger');
 }
 
 // ── Livraison gestionnaire
@@ -4810,7 +4810,7 @@ async function confirmerLivraison(){
   }
   const d=await ap({action:'emettre_livraison',cmd_id:currentCmdId,notes_livraison:document.getElementById('notesLivraison').value,chauffeur:sourceInter?chauffeur:'',lignes:JSON.stringify(lignesData)});
   if(d.success){toast(d.message,'success');fermer('Livraison');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertLivraison').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertLivraison', d.message, 'danger');
 }
 let currentReceptionId = null, receptionLignes = [];
 async function receptionner(id, numero){

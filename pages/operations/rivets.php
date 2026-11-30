@@ -779,11 +779,11 @@ foreach ($stocks as $r) {
 function ap(data){const fd=new FormData();for(const[k,v]of Object.entries(data))if(v!==undefined)fd.append(k,v);return fetch(window.location.href,{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest'},body:fd}).then(r=>r.json());}
 function saveAppro(){
   ap({action:'approvisionner',site_id:document.getElementById('ap-site').value,type_rivet:document.getElementById('ap-type').value,quantite:document.getElementById('ap-qte').value,notes:document.getElementById('ap-notes').value})
-    .then(d=>{if(d.success){toast(d.message,'success');document.getElementById('mAppro').classList.remove('open');setTimeout(()=>location.reload(),800);}else document.getElementById('apAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;});
+    .then(d=>{if(d.success){toast(d.message,'success');document.getElementById('mAppro').classList.remove('open');setTimeout(()=>location.reload(),800);}else afficherAlerte('apAlert', d.message, 'danger');});
 }
 function saveAjust(){
   ap({action:'ajuster',site_id:document.getElementById('aj-site').value,type_rivet:document.getElementById('aj-type').value,new_qte:document.getElementById('aj-qte').value,motif:document.getElementById('aj-motif').value})
-    .then(d=>{if(d.success){toast(d.message,'success');document.getElementById('mAjust').classList.remove('open');setTimeout(()=>location.reload(),800);}else document.getElementById('ajAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;});
+    .then(d=>{if(d.success){toast(d.message,'success');document.getElementById('mAjust').classList.remove('open');setTimeout(()=>location.reload(),800);}else afficherAlerte('ajAlert', d.message, 'danger');});
 }
 // ── Filtres sans rechargement de page (meme pattern que equipements.php et
 // pages/operations/bobines.php : fetch + DOMParser remplace les zones).

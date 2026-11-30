@@ -519,7 +519,7 @@ async function ouvrirSession(){
     notes:document.getElementById('fNotes').value, sites});
   btn.disabled=false;btn.textContent='🚀 Ouvrir la session';
   if(d.success){toast(d.message);setTimeout(()=>location.href='?id='+d.data.id,600);}
-  else alertEl.innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte(alertEl, d.message, 'danger');
 }
 <?php else: ?>
 async function cloturerSession(id){

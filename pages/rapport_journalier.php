@@ -454,7 +454,7 @@ async function sauver(){
   });
   btn.disabled=false;btn.textContent='💾 Enregistrer';
   if(d.success){toast(d.message);fermer();setTimeout(()=>location.reload(),900);}
-  else document.getElementById('mAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('mAlert', d.message, 'danger');
 }
 
 async function valider(id){

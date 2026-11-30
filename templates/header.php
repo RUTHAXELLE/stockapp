@@ -1055,6 +1055,26 @@ $unread = count($notifs);
   </style>
 
   <script>
+  /* Texte saisi par un utilisateur (ou message du serveur) à insérer dans du
+     HTML : toujours passer par echapper(). Écrire du texte saisi tel quel
+     dans innerHTML exécutait le code qu'il contenait (revue de sécurité du
+     30/11/2026). Nom distinct des esc() propres à certaines pages. */
+  function echapper(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  /* Message dans une zone d'alerte (id ou élément), affiché comme du texte. */
+  function afficherAlerte(cible, message, type, style) {
+    var el = typeof cible === 'string' ? document.getElementById(cible) : cible;
+    if (!el) return;
+    var div = document.createElement('div');
+    div.className = 'alert alert-' + (type || 'danger');
+    if (style) div.style.cssText = style;
+    div.textContent = (message == null || message === '') ? 'Erreur' : String(message);
+    el.innerHTML = '';
+    el.appendChild(div);
+  }
+
   /* Appliquer le thème sauvegardé avant le rendu pour éviter le flash */
   (function () {
     var pref = localStorage.getItem('ds-theme-pref') || 'auto';

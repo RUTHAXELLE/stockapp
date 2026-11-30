@@ -418,7 +418,7 @@ async function creer(){
   const d=await ap({action:'creer',site_id:site,date,type:document.getElementById('fType').value,notes:document.getElementById('fNotes').value});
   btn.disabled=false;btn.textContent='🚀 Créer';
   if(d.success){toast(`Inventaire créé — ${d.data.nb} bobines`);fermer();setTimeout(()=>location.href=`inventaire_detail.php?id=${d.data.id}`,600);}
-  else document.getElementById('mAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('mAlert', d.message, 'danger');
 }
 async function valider(id){
   if(!confirm('Valider cet inventaire ? Le stock système sera ajusté avec les valeurs physiques.'))return;

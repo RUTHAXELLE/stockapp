@@ -1155,7 +1155,7 @@ async function enregistrerEntree(){
         quantite:document.getElementById('eQteEntree').value,
         notes:document.getElementById('eNotesEntree').value});
     if(r.success){toast(r.message,'success');document.getElementById('mEntree').classList.remove('open');setTimeout(()=>location.reload(),800);}
-    else document.getElementById('alertEntree').innerHTML=`<div class="alert alert-danger">${r.message}</div>`;
+    else afficherAlerte('alertEntree', r.message, 'danger');
 }
 async function enregistrerSortie(){
     const r=await ap({action:'sortie',site_id:document.getElementById('sSiteId').value,
@@ -1163,7 +1163,7 @@ async function enregistrerSortie(){
         quantite:document.getElementById('sQteSortie').value,
         bobine_id:document.getElementById('sBobineId').value});
     if(r.success){toast(r.message,'success');document.getElementById('mSortie').classList.remove('open');setTimeout(()=>location.reload(),800);}
-    else document.getElementById('alertSortie').innerHTML=`<div class="alert alert-danger">${r.message}</div>`;
+    else afficherAlerte('alertSortie', r.message, 'danger');
 }
 ['mEntree','mSortie'].forEach(id=>document.getElementById(id)?.addEventListener('click',e=>{
     if(e.target===e.currentTarget) e.currentTarget.classList.remove('open');

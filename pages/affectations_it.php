@@ -242,7 +242,7 @@ function promouvoir(){
       document.getElementById('mPromouvoir').style.display='none';
       setTimeout(()=>location.reload(),800);
     } else {
-      document.getElementById('alertPromouvoir').innerHTML=`<div class="alert alert-danger" style="font-size:13px">${d.message}</div>`;
+      afficherAlerte('alertPromouvoir', d.message, 'danger', 'font-size:13px');
     }
   });
 }

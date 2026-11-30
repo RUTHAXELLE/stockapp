@@ -1475,7 +1475,7 @@ function toast(msg,type='success'){
   if(!t){t=document.createElement('div');t.id='toast-live';t.setAttribute('role','status');t.setAttribute('aria-live','polite');t.setAttribute('aria-atomic','true');document.body.appendChild(t);}
   clearTimeout(t._hideTimer);
   t.style.cssText=`position:fixed;top:20px;right:20px;z-index:9999;padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.15);background:${type==='success'?'#27ae60':'#e74c3c'};color:white;max-width:380px`;
-  t.innerHTML=msg; t._hideTimer=setTimeout(()=>{t.style.display='none';},3500);
+  t.textContent=msg; t._hideTimer=setTimeout(()=>{t.style.display='none';},3500);
 }
 
 // ── CONSOMMATION ONGLET
@@ -1508,7 +1508,7 @@ async function saveConso(){
   const d=await ap({action:'consommation',bobine_id:bid,quantite:qte,date_conso:document.getElementById('consoDate').value,notes:document.getElementById('consoNotes').value});
   btn.disabled=false; btn.textContent='📉 Enregistrer';
   if(d.success){toast(d.message);resetConso();setTimeout(()=>location.reload(),1500);}
-  else document.getElementById('consoAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('consoAlert', d.message, 'danger');
 }
 
 // ── CONSOMMATION RAPIDE
@@ -1605,7 +1605,7 @@ async function saveNouv(){
   const d=await ap({action:'create',numero:num,type_code:type,format:document.getElementById('nouvFormat').value,site_id:document.getElementById('nouvSite').value});
   btn.disabled=false; btn.textContent='✅ Créer la bobine';
   if(d.success){toast(d.message);['nouvNum','nouvFormat'].forEach(i=>document.getElementById(i).value='');document.getElementById('nouvType').value='';document.getElementById('nouvSite').value='';setTimeout(()=>location.reload(),1000);}
-  else document.getElementById('nouvAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('nouvAlert', d.message, 'danger');
 }
 
 // ── IMPORT LOT
@@ -1617,7 +1617,7 @@ async function saveImport(){
   if(!items.length){alert('Format invalide. Utilisez : NUMERO;TYPE;FORMAT');return;}
   const d=await ap({action:'import_lot',items:JSON.stringify(items),site_id:site});
   if(d.success){toast(d.message);document.getElementById('importData').value='';setTimeout(()=>location.reload(),1200);}
-  else document.getElementById('importAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('importAlert', d.message, 'danger');
 }
 
 // ── DÉCLARER ÉCART MANUEL

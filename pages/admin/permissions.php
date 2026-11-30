@@ -747,7 +747,7 @@ function saveRole(){
     .then(r=>r.json())
     .then(d=>{
       if(d.success){toast(d.message,'success');document.getElementById('mRole').classList.remove('open');setTimeout(()=>location.reload(),800);}
-      else document.getElementById('mRAlert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+      else afficherAlerte('mRAlert', d.message, 'danger');
     });
 }
 document.getElementById('mRole').addEventListener('click',e=>{if(e.target===e.currentTarget)e.currentTarget.classList.remove('open');});

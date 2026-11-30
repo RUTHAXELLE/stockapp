@@ -697,7 +697,7 @@ async function voirDetailCommande(cmdId, numCmd){
   document.getElementById('dcBody').innerHTML='<div style="text-align:center;padding:30px;color:var(--muted)">Chargement…</div>';
 
   const d = await ap({action:'get_detail_commande', cmd_id:cmdId});
-  if(!d.success){document.getElementById('dcBody').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;return;}
+  if(!d.success){afficherAlerte('dcBody', d.message, 'danger');return;}
 
   const cmd = d.data.commande;
   const lignes = d.data.lignes;
@@ -794,7 +794,7 @@ async function envoyerDemande(){
   try {
     const d = await ap({action:'creer_commande_bobine',type_bobine:type,notes});
     if(d.success){toast(d.message,'success');fermer('Nouvelle');setTimeout(()=>location.reload(),800);}
-    else document.getElementById('alertNouvelle').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+    else afficherAlerte('alertNouvelle', d.message, 'danger');
   } finally { btn.disabled=false; btn.innerHTML='<i class="ph-duotone ph-paper-plane-tilt"></i> Envoyer la demande'; }
 }
 
@@ -818,7 +818,7 @@ async function confirmerValidation(){
   if(currentValDecision==='rejete'&&!motif){document.getElementById('alertValider').innerHTML='<div class="alert alert-danger">Motif obligatoire.</div>';return;}
   const d = await ap({action:'valider_commande_bobine',cmd_id:currentValCmdId,decision:currentValDecision,motif});
   if(d.success){toast(d.message,'success');fermer('Valider');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertValider').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertValider', d.message, 'danger');
 }
 
 // ── Préparation GSB
@@ -876,7 +876,7 @@ async function confirmerPreparation(){
   if(selectedBobines.size===0){document.getElementById('alertPrep').innerHTML='<div class="alert alert-danger">Sélectionnez au moins une bobine.</div>';return;}
   const d = await ap({action:'expedier_commande_bobine',cmd_id:currentPrepCmdId,bobine_ids:JSON.stringify([...selectedBobines])});
   if(d.success){toast(d.message,'success');fermer('Prep');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertPrep').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertPrep', d.message, 'danger');
 }
 
 // ── Réception coordinateur
@@ -927,7 +927,7 @@ async function confirmerTransfert(){
   if(!bid||!sid||!motif){document.getElementById('alertTransfert').innerHTML='<div class="alert alert-danger">Tous les champs sont obligatoires.</div>';return;}
   const d=await ap({action:'transferer_bobine',bobine_id:bid,new_site_id:sid,motif});
   if(d.success){toast(d.message,'success');fermer('Transfert');setTimeout(()=>location.reload(),800);}
-  else document.getElementById('alertTransfert').innerHTML=`<div class="alert alert-danger">${d.message}</div>`;
+  else afficherAlerte('alertTransfert', d.message, 'danger');
 }
 </script>
 
