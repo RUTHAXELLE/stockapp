@@ -88,10 +88,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         }
 
         $exist = db_fetch_one(
-            "SELECT id FROM inventaires_rivets WHERE site_id=? AND date_inventaire=? AND type_inventaire=? AND statut!='annule'",
+            "SELECT id FROM inventaires_rivets WHERE site_id=? AND date_inventaire=? AND type_inventaire=? AND statut NOT IN ('annule','valide')",
             [$site_id, $date, $type]
         );
-        if ($exist) json_response(false, "Un inventaire $type existe déjà pour ce site à cette date.");
+        if ($exist) json_response(false, "Un inventaire $type est déjà en cours pour ce site à cette date : ouvrez-le depuis la liste.");
 
         $stocks = db_fetch_all("SELECT type_rivet, quantite FROM op_stock_rivets WHERE site_id=? ORDER BY type_rivet", [$site_id]);
         if (empty($stocks)) json_response(false,'Aucun stock de rivets sur ce site.');

@@ -125,34 +125,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             $sites_sans_rivet  = [];
             $sites_sans_pmma   = [];
             $sites_sans_equip  = [];
+            $autres_echecs     = [];
             foreach ($sites as $site_id) {
                 try {
                     inv_creer_mensuel($site_id, $debut, $session_id, $user['id']);
                 } catch (PDOException $e) {
                     throw $e;   // erreur SQL : à signaler, pas un site « sans stock »
                 } catch (Exception $e) {
-                    $sites_sans_bobine[] = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$site_id]);
+                    inv_noter_echec_session($sites_sans_bobine, $autres_echecs, $site_id, $e, 'bobines');
                 }
                 try {
                     inv_creer_rivets($site_id, $debut, $session_id, $user['id']);
                 } catch (PDOException $e) {
                     throw $e;   // erreur SQL : à signaler, pas un site « sans stock »
                 } catch (Exception $e) {
-                    $sites_sans_rivet[] = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$site_id]);
+                    inv_noter_echec_session($sites_sans_rivet, $autres_echecs, $site_id, $e, 'rivets');
                 }
                 try {
                     inv_creer_pmma($site_id, $debut, $session_id, $user['id']);
                 } catch (PDOException $e) {
                     throw $e;   // erreur SQL : à signaler, pas un site « sans stock »
                 } catch (Exception $e) {
-                    $sites_sans_pmma[] = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$site_id]);
+                    inv_noter_echec_session($sites_sans_pmma, $autres_echecs, $site_id, $e, 'PMMA');
                 }
                 try {
                     inv_creer_equipements($site_id, $debut, $session_id, $user['id']);
                 } catch (PDOException $e) {
                     throw $e;   // erreur SQL : à signaler, pas un site « sans stock »
                 } catch (Exception $e) {
-                    $sites_sans_equip[] = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$site_id]);
+                    inv_noter_echec_session($sites_sans_equip, $autres_echecs, $site_id, $e, 'équipements');
                 }
             }
 
@@ -177,15 +178,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 . ($sites_sans_bobine ? ' — sans bobine active : ' . implode(', ', $sites_sans_bobine) : '')
                 . ($sites_sans_rivet ? ' — sans stock rivets : ' . implode(', ', $sites_sans_rivet) : '')
                 . ($sites_sans_pmma ? ' — sans stock PMMA : ' . implode(', ', $sites_sans_pmma) : '')
-                . ($sites_sans_equip ? ' — sans équipement actif : ' . implode(', ', $sites_sans_equip) : ''));
+                . ($sites_sans_equip ? ' — sans équipement actif : ' . implode(', ', $sites_sans_equip) : '')
+                . ($autres_echecs ? ' — non créés : ' . implode(' ; ', $autres_echecs) : ''));
             db_commit();
             $manques = [];
             if ($sites_sans_bobine) $manques[] = 'aucune bobine active pour ' . implode(', ', $sites_sans_bobine);
             if ($sites_sans_rivet)  $manques[] = 'aucun stock de rivets pour ' . implode(', ', $sites_sans_rivet);
             if ($sites_sans_pmma)   $manques[] = 'aucun stock de PMMA pour ' . implode(', ', $sites_sans_pmma);
             if ($sites_sans_equip)  $manques[] = 'aucun équipement actif pour ' . implode(', ', $sites_sans_equip);
-            $msg = $manques
-                ? 'Session ouverte. Inventaire prêt pour chaque site, sauf : ' . implode(' ; ', $manques) . ' (à créer une fois le stock enregistré).'
+
+            $msg = ($manques || $autres_echecs)
+                ? 'Session ouverte. Inventaire prêt pour chaque site, sauf : '
+                  . ($manques ? implode(' ; ', $manques) . ' (à créer une fois le stock enregistré)' : '')
+                  . ($manques && $autres_echecs ? ' ; ' : '')
+                  . ($autres_echecs ? 'non créé — ' . implode(' ; ', $autres_echecs) : '') . '.'
                 : 'Session ouverte — l\'inventaire est déjà prêt pour chaque site.';
             json_response(true, $msg, ['id' => $session_id]);
         } catch (Exception $e) { db_rollback(); json_response(false, 'Erreur : ' . $e->getMessage()); }

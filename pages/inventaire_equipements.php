@@ -83,10 +83,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         }
 
         $exist = db_fetch_one(
-            "SELECT id FROM inventaires_equipements WHERE site_id=? AND date_inventaire=? AND type_inventaire=? AND statut!='annule'",
+            "SELECT id FROM inventaires_equipements WHERE site_id=? AND date_inventaire=? AND type_inventaire=? AND statut NOT IN ('annule','valide')",
             [$site_id, $date, $type]
         );
-        if ($exist) json_response(false, "Un inventaire $type existe déjà pour ce site à cette date.");
+        if ($exist) json_response(false, "Un inventaire $type est déjà en cours pour ce site à cette date : ouvrez-le depuis la liste.");
 
         $equipements = db_fetch_all("SELECT id FROM equipements WHERE site_id=? AND actif=1 ORDER BY numero_serie_interne", [$site_id]);
         if (empty($equipements)) json_response(false,'Aucun équipement actif sur ce site.');

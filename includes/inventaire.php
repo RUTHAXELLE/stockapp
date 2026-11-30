@@ -57,12 +57,16 @@ const INV_BOBINES_A_COMPTER =
 // ── Crée l'inventaire mensuel d'un site (+ ses lignes détail) et le
 //    rattache à une session. Lève une Exception si impossible (déjà
 //    existant, ou aucune bobine active sur le site).
+//    Un inventaire déjà validé (ou annulé) du même jour ne bloque pas : une
+//    seconde session peut être ouverte le jour même, après la clôture de la
+//    première (avant le 30/11/2026, son inventaire n'était jamais créé et le
+//    chef de site lisait « existe déjà pour ce site à cette date »).
 function inv_creer_mensuel(int $site_id, string $date, ?int $session_id, int $user_id): array {
     $exist = db_fetch_one(
-        "SELECT id FROM inventaires_bobines WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut!='annule'",
+        "SELECT id FROM inventaires_bobines WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut NOT IN ('annule','valide')",
         [$site_id, $date]
     );
-    if ($exist) throw new Exception("Un inventaire mensuel existe déjà pour ce site à cette date.");
+    if ($exist) throw new Exception("Un inventaire mensuel est déjà en cours pour ce site à cette date : validez-le ou annulez-le d'abord.");
 
     // Référence de l'inventaire : la quantité ERP (films_restants), celle
     // que le comptage corrige — pas stock_systeme, qui n'est plus que le
@@ -474,10 +478,10 @@ function inv_bobines_msg_recompte(string $date_inv): string {
 //    le détail clé sur type_rivet plutôt que sur un id.
 function inv_creer_rivets(int $site_id, string $date, ?int $session_id, int $user_id): array {
     $exist = db_fetch_one(
-        "SELECT id FROM inventaires_rivets WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut!='annule'",
+        "SELECT id FROM inventaires_rivets WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut NOT IN ('annule','valide')",
         [$site_id, $date]
     );
-    if ($exist) throw new Exception("Un inventaire mensuel de rivets existe déjà pour ce site à cette date.");
+    if ($exist) throw new Exception("Un inventaire mensuel de rivets est déjà en cours pour ce site à cette date : validez-le ou annulez-le d'abord.");
 
     $stocks = db_fetch_all(
         "SELECT type_rivet, quantite FROM op_stock_rivets WHERE site_id=? ORDER BY type_rivet",
@@ -518,10 +522,10 @@ function inv_creer_rivets(int $site_id, string $date, ?int $session_id, int $use
 //    actifs affectés au site, toutes catégories confondues.
 function inv_creer_equipements(int $site_id, string $date, ?int $session_id, int $user_id): array {
     $exist = db_fetch_one(
-        "SELECT id FROM inventaires_equipements WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut!='annule'",
+        "SELECT id FROM inventaires_equipements WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut NOT IN ('annule','valide')",
         [$site_id, $date]
     );
-    if ($exist) throw new Exception("Un inventaire mensuel d'équipements existe déjà pour ce site à cette date.");
+    if ($exist) throw new Exception("Un inventaire mensuel d'équipements est déjà en cours pour ce site à cette date : validez-le ou annulez-le d'abord.");
 
     $equipements = db_fetch_all(
         "SELECT id FROM equipements WHERE site_id=? AND actif=1 ORDER BY numero_serie_interne",
@@ -558,10 +562,10 @@ function inv_creer_equipements(int $site_id, string $date, ?int $session_id, int
 //    format fixe) : la liste des types dépend de ce qui existe en stock.
 function inv_creer_pmma(int $site_id, string $date, ?int $session_id, int $user_id): array {
     $exist = db_fetch_one(
-        "SELECT id FROM inventaires_pmma WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut!='annule'",
+        "SELECT id FROM inventaires_pmma WHERE site_id=? AND date_inventaire=? AND type_inventaire='mensuel' AND statut NOT IN ('annule','valide')",
         [$site_id, $date]
     );
-    if ($exist) throw new Exception("Un inventaire mensuel de PMMA existe déjà pour ce site à cette date.");
+    if ($exist) throw new Exception("Un inventaire mensuel de PMMA est déjà en cours pour ce site à cette date : validez-le ou annulez-le d'abord.");
 
     $stocks = db_fetch_all(
         "SELECT type_pmma, quantite FROM stock_pmma_site WHERE site_id=? AND type_pmma <> '' ORDER BY type_pmma",
@@ -964,4 +968,14 @@ function inv_declarer_equipement_perdu(int $ecart_id, string $motif, int $user_i
         db_commit();
         return (string)$eq['numero_serie_interne'];
     } catch (Exception $e) { db_rollback(); throw $e; }
+}
+
+// ── Ouverture d'une session : échec de création d'un inventaire pour un site.
+//    « Rien à compter » (Aucun… / Aucune…) va dans $sans ; toute autre raison
+//    (inventaire encore en cours…) dans $autres, avec son message, au lieu
+//    d'être confondue avec un site sans stock.
+function inv_noter_echec_session(array &$sans, array &$autres, int $site_id, Exception $e, string $quoi): void {
+    $nom = (string)db_fetch_value("SELECT nom FROM sites WHERE id=?", [$site_id]);
+    if (preg_match('/^Aucun/u', $e->getMessage())) $sans[] = $nom;
+    else $autres[] = "$nom ($quoi) : " . $e->getMessage();
 }

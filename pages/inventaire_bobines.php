@@ -94,10 +94,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         }
 
         $exist = db_fetch_one(
-            "SELECT id FROM inventaires_bobines WHERE site_id=? AND date_inventaire=? AND type_inventaire=? AND statut!='annule'",
+            "SELECT id FROM inventaires_bobines WHERE site_id=? AND date_inventaire=? AND type_inventaire=? AND statut NOT IN ('annule','valide')",
             [$site_id, $date, $type]
         );
-        if ($exist) json_response(false, "Un inventaire $type existe déjà pour ce site à cette date.");
+        if ($exist) json_response(false, "Un inventaire $type est déjà en cours pour ce site à cette date : ouvrez-le depuis la liste.");
 
         // Référence = quantité ERP (films_restants), cf. inv_creer_mensuel().
         $bobines = db_fetch_all(
