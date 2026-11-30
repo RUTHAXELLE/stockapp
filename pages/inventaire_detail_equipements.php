@@ -1075,8 +1075,8 @@ function ouvrirRecapValidation(){
             <th style="padding:6px 10px;text-align:right">Statut constaté</th>
             <th style="padding:6px 10px;text-align:right">Écart connu</th></tr></thead>
           <tbody>${lignesEcart.map(l=>`<tr style="border-top:1px solid var(--border)">
-            <td style="padding:6px 10px;font-family:monospace">${l.numero}</td>
-            <td style="padding:6px 10px;text-align:right;font-weight:700;color:${l.statut==='Manquant'?'#e74c3c':(l.statut==='Trouvé'?'#27ae60':'#94a3b8')}">${l.statut}</td>
+            <td style="padding:6px 10px;font-family:monospace">${echapper(l.numero)}</td>
+            <td style="padding:6px 10px;text-align:right;font-weight:700;color:${l.statut==='Manquant'?'#e74c3c':(l.statut==='Trouvé'?'#27ae60':'#94a3b8')}">${echapper(l.statut)}</td>
             <td style="padding:6px 10px;text-align:right;font-weight:700;color:${l.connu?'#e74c3c':'#94a3b8'}">${l.connu?'Manquant':'—'}</td>
           </tr>`).join('')}</tbody>
         </table>

@@ -129,6 +129,20 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 ($is_admin ? "sans réouverture administrative." : "tant qu'il n'est pas rejeté ou réouvert."));
         }
 
+        // Modification : contrôler aussi la ligne telle qu'elle est en base.
+        // Sans cela, poster un autre département ou exercice suffisait pour
+        // réécrire une ligne d'un budget validé (revue 30/11/2026).
+        if ($id) {
+            $existante = db_fetch_one("SELECT departement_id, exercice FROM lignes_budgetaires WHERE id=?", [$id]);
+            if (!$existante) json_response(false, 'Ligne introuvable.');
+            if (is_array($perimetre) && !in_array((int)$existante['departement_id'], $perimetre, true)) {
+                json_response(false, "Ce département n'est pas dans votre périmètre.");
+            }
+            if (!ach_budget_editable((int)$existante['departement_id'], (int)$existante['exercice'])) {
+                json_response(false, 'Ce budget est soumis ou validé — il ne peut plus être modifié.');
+            }
+        }
+
         // Le sélecteur département se limite déjà aux départements actifs
         // côté écran (point 11) ; contrôle serveur redondant ici.
         $dept = db_fetch_one("SELECT * FROM departements WHERE id=? AND actif=1", [$departement_id]);

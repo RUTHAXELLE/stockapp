@@ -92,6 +92,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
     // ── CRÉER BOBINE
     if ($action==='create') {
         require_permission($perm_module_bob,'can_create');
+        if ($is_coord) json_response(false, 'La création de bobines est réservée au gestionnaire de stock.');
         $numero    = strtoupper(trim($_POST['numero']    ?? ''));
         $type_code = strtoupper(trim($_POST['type_code'] ?? ''));
         $format    = trim($_POST['format'] ?? '');
@@ -345,6 +346,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
 
     if ($action==='import_lot') {
         require_permission($perm_module_bob,'can_create');
+        if ($is_coord) json_response(false, "L'import de bobines est réservé au gestionnaire de stock.");
         $items   = json_decode($_POST['items']??'[]',true);
         $site_id = (int)($_POST['site_id']??0)?:null;
         $created = 0; $errors = [];

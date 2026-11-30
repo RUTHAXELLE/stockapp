@@ -1417,8 +1417,7 @@ async function sauvegarder(){
       afficherAlerte('eAlert', d.message, 'danger');
     }
   } catch(err) {
-    document.getElementById('eAlert').innerHTML =
-      `<div class="alert alert-danger">${(err && err.message) || 'Erreur réseau. Réessayez.'}</div>`;
+    afficherAlerte('eAlert', (err && err.message) || 'Erreur réseau. Réessayez.', 'danger');
   } finally {
     btn.disabled = false;
     btn.textContent = '✅ Enregistrer';

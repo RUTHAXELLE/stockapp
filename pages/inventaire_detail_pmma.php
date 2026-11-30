@@ -901,7 +901,7 @@ function ouvrirRecapValidation(){
             <th style="padding:6px 10px;text-align:right">Écart mesuré</th>
             <th style="padding:6px 10px;text-align:right">Écart connu</th></tr></thead>
           <tbody>${lignesEcart.map(l=>`<tr style="border-top:1px solid var(--border)">
-            <td style="padding:6px 10px">${l.numero}</td>
+            <td style="padding:6px 10px">${echapper(l.numero)}</td>
             <td style="padding:6px 10px;text-align:right;font-weight:700;color:${l.mesure===null?'#94a3b8':(l.mesure<0?'#e74c3c':l.mesure>0?'#27ae60':'#94a3b8')}">${l.mesure===null?'—':(l.mesure>0?'+':'')+l.mesure}</td>
             <td style="padding:6px 10px;text-align:right;font-weight:700;color:${l.connu<0?'#e74c3c':l.connu>0?'#27ae60':'#94a3b8'}">${l.connu!==0?(l.connu>0?'+':'')+l.connu:'—'}</td>
           </tr>`).join('')}</tbody>

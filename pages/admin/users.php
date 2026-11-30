@@ -37,6 +37,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     $action = $_POST['action'] ?? '';
 
     // ── CRÉER
+    // Un compte superadmin ne se modifie, ne se réinitialise et ne se désactive
+    // que par un superadmin. L'écran masquait déjà ces boutons, le serveur ne
+    // vérifiait pas : un admin pouvait reprendre le compte (revue 30/11/2026).
+    function users_superadmin_protege(int $id, array $user): ?string {
+        if (($user['role_slug'] ?? '') === 'superadmin') return null;
+        $slug = db_fetch_value("SELECT r.slug FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?", [$id]);
+        return $slug === 'superadmin' ? 'Seul un superadmin peut modifier un compte superadmin.' : null;
+    }
+
     if ($action === 'create') {
         require_permission('users', 'can_create');
         if ($err = users_controle_site_role((int)($_POST['role_id'] ?? 0), (int)($_POST['site_id'] ?? 0) ?: null)) json_response(false, $err);
@@ -56,6 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     if ($action === 'update') {
         require_permission('users', 'can_update');
         $id      = (int)($_POST['id']          ?? 0);
+        if ($msg_protege = users_superadmin_protege($id, $user)) json_response(false, $msg_protege);
         $nom     = format_nom_prenom($_POST['nom']    ?? '');
         $prenom  = format_nom_prenom($_POST['prenom'] ?? '');
         $email   = strtolower(trim($_POST['email'] ?? ''));
@@ -100,6 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     if ($action === 'reset_pwd') {
         require_permission('users', 'can_update');
         $id  = (int)($_POST['id']  ?? 0);
+        if ($msg_protege = users_superadmin_protege($id, $user)) json_response(false, $msg_protege);
         $pwd = trim($_POST['pwd']  ?? '');
         $result = auth_change_password($id, '', $pwd, true);
         json_response($result['success'], $result['message']);
@@ -109,6 +120,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     if ($action === 'toggle_actif') {
         require_permission('users', 'can_update');
         $id    = (int)($_POST['id']    ?? 0);
+        if ($msg_protege = users_superadmin_protege($id, $user)) json_response(false, $msg_protege);
         $actif = (int)($_POST['actif'] ?? 0);
         if ($id === $user['id']) json_response(false, 'Vous ne pouvez pas vous désactiver vous-même.');
         db_query("UPDATE users SET actif=? WHERE id=?", [$actif, $id]);
