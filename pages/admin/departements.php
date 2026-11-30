@@ -10,6 +10,14 @@ require_once __DIR__ . '/../../includes/notifications.php';
 require_auth();
 $user = current_user();
 require_permission('departements', 'can_read');
+// Droits d'écriture vérifiés action par action : la lecture seule suffisait
+// à créer ou supprimer un département, et à se déclarer N+1 (visas FEB,
+// demandes internes) — revue de sécurité du 30/11/2026.
+$droits_dept = [
+    'create' => can('departements', 'can_create'),
+    'update' => can('departements', 'can_update'),
+    'delete' => can('departements', 'can_delete'),
+];
 $_SESSION['groupe_actif'] = 'ADMINISTRATION';
 $page_title  = 'Départements';
 $active_page = 'departements';
@@ -18,6 +26,13 @@ $active_page = 'departements';
 if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Content-Type: application/json');
     $action = $_POST['action'] ?? '';
+
+    $droit_requis = [
+        'create_dept' => 'create', 'update_dept' => 'update', 'delete_dept' => 'delete',
+        'assign' => 'update', 'remove' => 'update', 'toggle_n1' => 'update',
+    ][$action] ?? null;
+    if ($droit_requis && !$droits_dept[$droit_requis])
+        json_response(false, "Vous n'avez pas le droit de modifier les départements.");
 
     if ($action === 'create_dept') {
         $label = trim($_POST['label'] ?? '');
@@ -186,9 +201,11 @@ include __DIR__ . '/../../templates/header.php';
     <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:20px;font-weight:900;color:var(--navy)">Départements</div>
     <div style="font-size:13px;color:var(--muted);margin-top:2px">Créez les départements et affectez les comptes avec leur niveau hiérarchique (N+1)</div>
   </div>
+  <?php if ($droits_dept['create']): ?>
   <button class="btn-add" onclick="openCreateModal()">
     <i class="ph-duotone ph-plus"></i> Nouveau département
   </button>
+  <?php endif; ?>
 </div>
 
 <div class="dept-layout">
@@ -252,6 +269,8 @@ include __DIR__ . '/../../templates/header.php';
 <script>
 const APP = '<?= APP_URL ?>';
 let activeDeptId = null;
+// Boutons d'écriture affichés selon les droits (le serveur les vérifie aussi).
+const DROITS = <?= json_encode($droits_dept) ?>;
 
 // ── Toast
 function toast(msg, ok=true) {
@@ -303,8 +322,8 @@ function renderDetail(data) {
                 <div class="member-role">${esc(m.role_nom||'—')} · ${esc(m.email||'')}</div>
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0">
-                ${n1Btn}
-                <button class="btn-sm btn-danger-sm" onclick="removeMember(${dept.id},${m.id})"><i class="ph-duotone ph-x"></i></button>
+                ${DROITS.update ? n1Btn : ''}
+                ${DROITS.update ? `<button class="btn-sm btn-danger-sm" onclick="removeMember(${dept.id},${m.id})"><i class="ph-duotone ph-x"></i></button>` : ''}
             </div>
         </div>`;
     }).join('') : `<div style="padding:20px;text-align:center;color:var(--muted);font-size:13px"><i class="ph-duotone ph-users" style="font-size:28px;display:block;margin-bottom:6px"></i>Aucun membre</div>`;
@@ -317,8 +336,8 @@ function renderDetail(data) {
     el.innerHTML = `
         <div class="detail-hdr">
             <div class="detail-ttl" id="dept-title-${dept.id}">${esc(dept.label)}</div>
-            <button class="btn-sm" onclick="renamePrompt(${dept.id})"><i class="ph-duotone ph-pencil-simple"></i> Renommer</button>
-            <button class="btn-sm btn-danger-sm" onclick="deleteDept(${dept.id})"><i class="ph-duotone ph-trash"></i></button>
+            ${DROITS.update ? `<button class="btn-sm" onclick="renamePrompt(${dept.id})"><i class="ph-duotone ph-pencil-simple"></i> Renommer</button>` : ''}
+            ${DROITS.delete ? `<button class="btn-sm btn-danger-sm" onclick="deleteDept(${dept.id})"><i class="ph-duotone ph-trash"></i></button>` : ''}
         </div>
 
         <div style="font-size:12px;color:var(--muted);margin-bottom:16px">
@@ -332,7 +351,7 @@ function renderDetail(data) {
         <div class="section-lbl">Membres du département</div>
         <div id="members-list">${membersHtml}</div>
 
-        ${available.length ? `
+        ${!DROITS.update ? '' : available.length ? `
         <div class="section-lbl">Ajouter / transférer un compte</div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Les comptes marqués <strong>[Département]</strong> seront transférés automatiquement.</div>
         <div class="add-form">

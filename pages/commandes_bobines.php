@@ -18,7 +18,10 @@ $user      = current_user();
 $role_slug = $user['role_slug'] ?? '';
 $is_coord  = ($role_slug === 'coordinateur_site');
 $is_sup    = can('commandes_bobines', 'can_update');
-$is_gsb    = can('commandes_bobines', 'can_create');
+// can_create est aussi accordé au coordinateur (pour demander des bobines) :
+// sans l'exclure, il pouvait expédier ou transférer n'importe quelle bobine
+// vers son site (revue de sécurité du 30/11/2026).
+$is_gsb    = !$is_coord && can('commandes_bobines', 'can_create');
 $site_force= ($is_coord && $user['site_id']) ? (int)$user['site_id'] : 0;
 
 // ID site ENTREPOT (stock central)
@@ -213,6 +216,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     // ── 5. Coordinateur confirme réception
     if ($action === 'confirmer_reception_bobine') {
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
+        if (!$is_coord && !$is_gsb) json_response(false,'Accès refusé.');
         $cmd = db_fetch_one("SELECT * FROM commandes_bobines WHERE id=? AND statut='expedie'", [$cmd_id]);
         if (!$cmd) json_response(false,'Commande introuvable ou statut incorrect.');
         if ($is_coord && $cmd['site_id'] != $site_force) json_response(false,'Accès refusé.');
@@ -252,6 +256,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 
         $bob = db_fetch_one("SELECT b.*,s.nom AS site_actuel FROM op_bobines b LEFT JOIN sites s ON s.id=b.site_id WHERE b.id=?", [$bobine_id]);
         if (!$bob) json_response(false,'Bobine introuvable.');
+        // Bobine en stock ou en cours d'utilisation, non réservée par une
+        // commande : retirée, épuisée, perdue ou absente ne se transfère pas.
+        // Elle arrive « en stock » sur le site de destination.
+        if (!in_array($bob['statut'], ['en_stock', 'en_cours'], true))
+            json_response(false,"Bobine {$bob['numero']} : seule une bobine en stock ou en cours d'utilisation peut être transférée.");
+        if (!db_fetch_value("SELECT 1 FROM op_bobines b WHERE b.id=? AND " . cmdbob_sql_libre('b'), [$bobine_id]))
+            json_response(false,"Bobine {$bob['numero']} : elle est réservée par une commande en cours.");
+        if (!db_fetch_value("SELECT 1 FROM sites WHERE id=? AND actif=1", [$new_site_id]))
+            json_response(false,'Site de destination introuvable.');
+        if ((int)$bob['site_id'] === $new_site_id)
+            json_response(false,"La bobine {$bob['numero']} est déjà sur ce site.");
 
         // Une bobine qui arrive sur un site y est EN STOCK, comme à l'entrepôt :
         // elle passe en utilisation par une demande d'utilisation.
@@ -273,6 +288,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     // ── Annuler
     if ($action === 'annuler_commande_bobine') {
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
+        if (!$is_coord && !$is_sup) json_response(false,'Accès refusé.');
         $cmd = db_fetch_one("SELECT * FROM commandes_bobines WHERE id=? AND statut='en_attente'", [$cmd_id]);
         if (!$cmd) json_response(false,'Seules les commandes en attente peuvent être annulées.');
         if ($is_coord && $cmd['site_id'] != $site_force) json_response(false,'Accès refusé.');

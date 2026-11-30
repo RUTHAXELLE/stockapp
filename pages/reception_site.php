@@ -113,6 +113,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $id  = (int)($_POST['id'] ?? 0);
         $msg = trim($_POST['message'] ?? '');
         if (!$id || !$msg) json_response(false, 'Message vide.');
+        // Même contrôle de site que receptionner / litige (revue du 30/11/2026).
+        $rec = db_fetch_one("SELECT site_id FROM receptions_site WHERE id=?", [$id]);
+        if (!$rec) json_response(false, 'Réception introuvable.');
+        if ($is_coord && (int)$rec['site_id'] !== $site_force) json_response(false, 'Accès refusé.');
         db_query("INSERT INTO litige_messages (reception_id,user_id,message) VALUES (?,?,?)", [$id, $user['id'], $msg]);
         audit_log($user['id'], 'UPDATE', 'receptions', $id, "Message litige ajouté");
         json_response(true, 'Message envoyé.', [

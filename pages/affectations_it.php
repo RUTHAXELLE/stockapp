@@ -16,6 +16,21 @@ $active_page = 'support_it_gestion';
 
 require_permission('affectations_it', 'can_read');
 
+// Comptes dont cette page ne change jamais le rôle (passage en Support IT) :
+// sans cette liste, un superviseur IT pouvait rétrograder un admin ou le
+// superadmin (revue de sécurité du 30/11/2026). Un changement de rôle de ces
+// comptes se fait dans Administration → Utilisateurs.
+const AFFECT_IT_ROLES_PROTEGES = ['admin','superadmin','pdg','directeur_general','daf','raf',
+    'superviseur_it','superviseur_operation','superviseur_achat'];
+
+/** Refus (message) si le rôle de ce compte ne peut pas être changé ici, sinon null. */
+function affect_it_refus(array $target, array $user): ?string {
+    if ((int)$target['id'] === (int)$user['id']) return 'Vous ne pouvez pas modifier votre propre compte.';
+    if (in_array($target['role_slug'], AFFECT_IT_ROLES_PROTEGES, true))
+        return "Le rôle de {$target['nom']} ne se modifie pas ici : passez par Administration → Utilisateurs.";
+    return null;
+}
+
 $sous_roles_dispo = [
     'maintenance'           => ['icon'=>'<i class="ph ph-wrench" aria-hidden="true"></i>','label'=>'Maintenance','desc'=>'Interventions équipements, rapport journalier'],
     'controleur_production' => ['icon'=>'<i class="ph ph-clipboard-text" aria-hidden="true"></i>','label'=>'Contrôleur Production','desc'=>'Import OptoPlate & OptoTrace, Point EMUCI'],
@@ -36,6 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (!isset($sous_roles_dispo[$sous_role])) json_response(false,'Sous-rôle invalide.');
         $target = db_fetch_one("SELECT u.id, CONCAT(u.prenom,' ',u.nom) AS nom, r.slug AS role_slug FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.actif=1", [$user_id]);
         if (!$target) json_response(false,'Compte introuvable.');
+        if ($actif && ($refus = affect_it_refus($target, $user))) json_response(false, $refus);
         $label = $sous_roles_dispo[$sous_role]['label'];
         if ($actif) {
             // Promouvoir en support_it si ce n'est pas déjà le cas
@@ -60,6 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $target  = db_fetch_one("SELECT u.id, CONCAT(u.prenom,' ',u.nom) AS nom, r.slug AS role_slug FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.actif=1", [$user_id]);
         if (!$target) json_response(false,'Compte introuvable.');
         if ($target['role_slug'] === 'support_it') json_response(false,'Déjà un compte Support IT.');
+        if ($refus = affect_it_refus($target, $user)) json_response(false, $refus);
         $sit_role = db_fetch_one("SELECT id FROM roles WHERE slug='support_it'");
         if (!$sit_role) json_response(false,'Rôle support_it introuvable.');
         db_query("UPDATE users SET role_id=? WHERE id=?", [$sit_role['id'], $user_id]);
@@ -81,8 +98,10 @@ $supports = db_fetch_all(
 $autres_users = db_fetch_all(
     "SELECT u.id, u.prenom, u.nom, u.email, r.nom AS role_nom
      FROM users u JOIN roles r ON r.id=u.role_id
-     WHERE r.slug != 'support_it' AND u.actif=1
-     ORDER BY u.nom"
+     WHERE r.slug != 'support_it' AND u.actif=1 AND u.id <> ?
+       AND r.slug NOT IN ('" . implode("','", AFFECT_IT_ROLES_PROTEGES) . "')
+     ORDER BY u.nom",
+    [(int)$user['id']]
 );
 
 // Sous-rôles actifs par user

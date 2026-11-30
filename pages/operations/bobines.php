@@ -391,10 +391,19 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
         $stock_physique= (int)($_POST['stock_physique'] ?? 0);
         $date_constat  = trim($_POST['date_constat']   ?? date('Y-m-d'));
         $motif         = trim($_POST['motif']           ?? '');
+        // Même condition que le bouton « Déclarer un écart », et un coordinateur
+        // ne déclare que sur son site (revue de sécurité du 30/11/2026).
+        if (!$is_gsb && !can($perm_module_bob,'can_create')) json_response(false,'Accès refusé.');
         if (!$bobine_id) json_response(false,'Bobine obligatoire.');
         if (!$motif)     json_response(false,'Le motif est obligatoire.');
+        if ($stock_physique < 0) json_response(false,'Le stock physique ne peut pas être négatif.');
+        if ($date_constat === '') $date_constat = date('Y-m-d');
+        $_d =DateTime::createFromFormat('!Y-m-d', $date_constat);
+        if (!$_d || $_d->format('Y-m-d') !== $date_constat || $date_constat > date('Y-m-d'))
+            json_response(false,'Date de constat invalide.');
         $bob = db_fetch_one("SELECT * FROM op_bobines WHERE id=?",[$bobine_id]);
         if (!$bob) json_response(false,'Bobine introuvable.');
+        if (!_bob_site_ok($bob)) json_response(false,'Accès refusé.');
         $ecart = $stock_physique - (int)$bob['stock_systeme'];
         // Vérifier qu'il y a bien un écart
         if ($ecart === 0) json_response(false,'Aucun écart : le stock physique est identique au stock système ('.$bob['stock_systeme'].' films).');
@@ -413,9 +422,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
         $ecart_id = (int)($_POST['ecart_id'] ?? 0);
         $notes    = trim($_POST['notes']     ?? '');
         $ajuster  = !empty($_POST['ajuster_stock']); // Ajuster le stock système selon le physique
+        // Résolution (et ajustement du stock) : GSB, admin, ou compte ayant le
+        // droit de modification — jamais le coordinateur ni un compte en
+        // lecture seule (revue de sécurité du 30/11/2026).
+        if (!$is_gsb && ($is_coord || !can($perm_module_bob,'can_update'))) json_response(false,'Accès refusé.');
         if (!$ecart_id) json_response(false,'ID écart manquant.');
         $ec = db_fetch_one("SELECT e.*,b.numero,b.stock_systeme FROM ecarts_bobines e JOIN op_bobines b ON b.id=e.bobine_id WHERE e.id=?",[$ecart_id]);
         if (!$ec) json_response(false,'Écart introuvable.');
+        if ($ec['statut'] !== 'ouvert') json_response(false,'Cet écart est déjà résolu.');
         db_begin();
         try {
             db_query("UPDATE ecarts_bobines SET statut='resolu',resolu_at=NOW(),resolu_par=?,resolution_notes=? WHERE id=?",
