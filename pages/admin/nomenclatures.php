@@ -276,7 +276,7 @@ function viewN(id){
     document.getElementById('ndT').textContent=r.code+' — '+r.libelle;
     const liens=r.liens.map(l=>`
       <div class="lien-item">
-        <span class="lien-badge">${l.code}</span>
+        <span class="lien-badge">${echapper(l.code)}</span>
         <span style="flex:1;font-size:13px">${echapper(l.libelle)}</span>
         <span style="font-size:12px;font-weight:700;color:var(--muted)">× ${l.quantite}</span>
         ${CAN_UPDATE?`<button class="btn btn-danger btn-sm" onclick="delLien(${l.id},${r.id})">✕</button>`:''}

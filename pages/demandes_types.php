@@ -205,7 +205,7 @@ const DT_ROLES = <?= json_encode($roles, JSON_UNESCAPED_UNICODE) ?>;
 let dtEditCode = null;
 
 function dtRoleOptions(sel){
-  return DT_ROLES.map(r => `<option value="${r.code}"${r.code===sel?' selected':''}>${echapper(r.label)}</option>`).join('');
+  return DT_ROLES.map(r => `<option value="${echapper(r.code)}"${r.code===sel?' selected':''}>${echapper(r.label)}</option>`).join('');
 }
 function dtAddStep(role, label){
   const div = document.createElement('div');

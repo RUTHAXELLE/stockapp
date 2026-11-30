@@ -1960,7 +1960,7 @@ var covTypes = <?= $js_cov_types ?>;
       const rows = covTypes[sid];
       if (!rows || !rows.length) return;
       tip.innerHTML = rows.map(r =>
-        `<div class="cov-tip-row"><span class="cov-tip-lbl"><b style="color:#fff;margin-right:6px">${r.code}</b>${r.lbl}</span><span class="cov-tip-val">${fmt(r.films)}</span></div>`
+        `<div class="cov-tip-row"><span class="cov-tip-lbl"><b style="color:#fff;margin-right:6px">${echapper(r.code)}</b>${echapper(r.lbl)}</span><span class="cov-tip-val">${fmt(r.films)}</span></div>`
       ).join('');
       tip.style.opacity = '1';
       positionTip(e);

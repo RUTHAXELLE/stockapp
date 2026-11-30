@@ -1113,7 +1113,7 @@ function calcCapa(type){
     const rows=details.map(r=>{
       const pct=r.requis>0?Math.min(100,r.disponible/r.requis*100):100;
       return `<div class="capa-row">
-        <span style="width:55px;font-size:12px;font-weight:700;color:var(--muted)">${r.code}</span>
+        <span style="width:55px;font-size:12px;font-weight:700;color:var(--muted)">${echapper(r.code)}</span>
         <span style="flex:1;font-size:12px">${echapper(r.libelle)}${r.optionnel?' <em style="font-size:12px;color:var(--muted)">(opt.)</em>':''}</span>
         <span style="font-size:12px;color:var(--muted);margin:0 8px">${r.disponible}/${r.requis}</span>
         <div class="capa-bar"><div class="capa-fill" style="width:${Math.min(pct,100)}%;background:${r.ok?'var(--success)':'var(--danger)'}"></div></div>
@@ -1145,7 +1145,7 @@ function renderCfg(type){
   c.innerHTML=rows.map((r,i)=>{
     const d=STOCK_DISPO[r.nomenclature_id]||0;
     return `<div class="cfg-row">
-      <span style="width:55px;font-size:12px;font-weight:700;color:var(--muted)">${r.code}</span>
+      <span style="width:55px;font-size:12px;font-weight:700;color:var(--muted)">${echapper(r.code)}</span>
       <span style="flex:1;font-size:12.5px">${echapper(r.libelle)}</span>
       <input type="number" class="form-control" style="width:68px" value="${r.quantite}" min="1" onchange="cfgData['${type}'][${i}].quantite=this.value">
       <label style="font-size:12px;display:flex;align-items:center;gap:4px;white-space:nowrap">

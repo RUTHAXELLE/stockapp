@@ -4,7 +4,7 @@
 //
 //  Lancé par tools/verifier_vps.sh (en local comme sur GitHub), dans le
 //  conteneur de l'application, connecté à une base installée par
-//  sql/installer_schema_mysql.sh --avec-demo. Quatre contrôles, nés des
+//  sql/installer_schema_mysql.sh --avec-demo. Cinq contrôles, nés des
 //  erreurs trouvées en production en octobre 2026 :
 //
 //   1. syntaxe PHP de chaque fichier ;
@@ -14,7 +14,9 @@
 //      colonnes obligatoires sans défaut toutes fournies (MySQL 8 strict
 //      refuse sinon — cf. import_optotrace.plate_number) ;
 //   4. chaque écran de pages/ ouvert en super-administrateur : aucune
-//      erreur fatale ni erreur SQL.
+//      erreur fatale ni erreur SQL ;
+//   5. aucune saisie réécrite sans échappement dans du HTML ou un onclick
+//      (tools/controle_echappement.php, revue de sécurité du 30/11/2026).
 //
 //  Sortie 0 si tout passe, 1 sinon. Les avertissements PHP sont listés
 //  sans bloquer.
@@ -50,7 +52,7 @@ function fichiers_php(string $racine): array {
 $fichiers = fichiers_php($racine);
 
 // ── 1. Syntaxe PHP ──────────────────────────────────────────
-titre('1/4 Syntaxe PHP');
+titre('1/5 Syntaxe PHP');
 $n_err = 0;
 foreach ($fichiers as $f) {
     exec('php -l ' . escapeshellarg($f) . ' 2>&1', $out, $code);
@@ -99,7 +101,7 @@ foreach ($fichiers as $f) {
 echo "  $n_fct appel(s) à une fonction inexistante\n";
 
 // ── 2. Syntaxe PostgreSQL ───────────────────────────────────
-titre('2/4 Syntaxe PostgreSQL dans les requêtes');
+titre('2/5 Syntaxe PostgreSQL dans les requêtes');
 $motifs = [
     '/::(date|int|integer|bigint|numeric|text|varchar|timestamp|timestamptz|boolean|bool|float|real|jsonb?|interval)\b/i'
         => 'conversion ::type (MySQL : CAST(… AS …) ou DATE(…))',
@@ -140,7 +142,7 @@ foreach ($fichiers as $f) {
 echo "  $n_pg occurrence(s)\n";
 
 // ── 3. INSERT contre le schéma ──────────────────────────────
-titre('3/4 INSERT confrontés au schéma ' . DB_NAME);
+titre('3/5 INSERT confrontés au schéma ' . DB_NAME);
 // Le schéma contrôlé est celui que pose l'installateur : une migration
 // MySQL qu'il ne joue pas échapperait à tous les contrôles ci-dessous, et
 // manquerait à toute nouvelle installation.
@@ -322,8 +324,8 @@ foreach ($fichiers as $f) {
 echo "  $n_enum valeur(s) en dur contrôlée(s) contre les listes fermées, $n_enum_pb problème(s)\n";
 
 // ── 4. Écrans ───────────────────────────────────────────────
-titre('4/4 Écrans ouverts en super-administrateur');
-if (in_array('--sans-ecrans', $argv, true)) { echo "  ignoré (--sans-ecrans)\n"; goto fin; }
+titre('4/5 Écrans ouverts en super-administrateur');
+if (in_array('--sans-ecrans', $argv, true)) { echo "  ignoré (--sans-ecrans)\n"; goto echappement; }
 $uid = (int)db_fetch_value(
     "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
      WHERE r.slug = 'superadmin' AND u.actif = 1 ORDER BY u.id LIMIT 1");
@@ -361,6 +363,14 @@ if (!$uid) {
         foreach ($avert as $p => $w) echo "    · $p — $w\n";
     }
 }
+
+echappement:
+titre('5/5 Saisies échappées (HTML, onclick)');
+require_once __DIR__ . '/controle_echappement.php';
+$_echap = controle_echappement($racine);
+foreach ($_echap as $_p) signaler($_p);
+if (!$_echap) echo "  Aucune saisie réécrite sans échappement.
+";
 
 fin:
 echo "\n" . ($bloquants ? "ÉCHEC : $bloquants problème(s) bloquant(s)." : "OK : aucun problème bloquant.") . "\n";

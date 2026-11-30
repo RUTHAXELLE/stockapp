@@ -1555,7 +1555,7 @@ async function viewBobine(id){
   const pct=Math.round(parseInt(b.stock_systeme)/qteInit*100);
   const barColor=pct>50?'#27ae60':pct>20?'#f39c12':'#e74c3c';
   let html=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;font-size:13px">
-    <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Numéro</div><strong style="font-family:monospace;font-size:15px">${b.numero}</strong></div>
+    <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Numéro</div><strong style="font-family:monospace;font-size:15px">${echapper(b.numero)}</strong></div>
     <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Format · Version</div><strong>${echapper(b.tb_format||b.type_code)}</strong>${b.tb_version?' · '+echapper(b.tb_version):''}</div>
     <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Site</div><strong>${echapper(b.site_nom||'Non affectée')}</strong></div>
     <div><div style="font-size:12px;color:#94a3b8;text-transform:uppercase;margin-bottom:3px">Statut</div>${statuts[b.statut]||b.statut}</div>

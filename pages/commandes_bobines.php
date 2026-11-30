@@ -737,7 +737,7 @@ async function voirDetailCommande(cmdId, numCmd){
     const consomme = livree > 0 ? livree - restants : 0;
     const pct      = livree > 0 ? Math.round(consomme/livree*100) : 0;
     html+=`<tr style="background:${i%2===0?'white':'#f8fafc'};border-top:1px solid var(--border)">
-      <td style="padding:9px 12px;font-family:monospace;font-weight:800;color:#06033A">${l.numero_bobine}</td>
+      <td style="padding:9px 12px;font-family:monospace;font-weight:800;color:#06033A">${echapper(l.numero_bobine)}</td>
       <td style="padding:9px 12px;text-align:center;font-weight:700;color:var(--navy)">${livree||'—'}</td>
       <td style="padding:9px 12px;text-align:center;font-weight:700;color:${restants===0?'#DC2626':restants<100?'#D97706':'#065F46'}">${restants}</td>
       <td style="padding:9px 12px;text-align:center">
@@ -852,7 +852,7 @@ async function ouvrirPreparation(cmdId, num, type, siteId){
       <td style="padding:9px 12px;text-align:center">
         <input type="checkbox" class="bob-check" data-id="${b.id}" onchange="updateSel(this,${b.id})">
       </td>
-      <td style="padding:9px 12px;font-family:monospace;font-weight:800;color:var(--navy)">${b.numero}</td>
+      <td style="padding:9px 12px;font-family:monospace;font-weight:800;color:var(--navy)">${echapper(b.numero)}</td>
       <td style="padding:9px 12px;font-size:12px;color:var(--muted)">${b.format||'—'}</td>
       <td style="padding:9px 12px;text-align:center;font-weight:700;color:${b.films_restants<100?'#DC2626':'#065F46'}">${b.films_restants}</td>
     </tr>`;
@@ -916,7 +916,7 @@ function rechercherBobine(val){
       document.getElementById('tBobineId').value=b.id;
       const info=document.getElementById('tBobineInfo');
       info.style.display='block';
-      info.innerHTML=`<strong>${b.numero}</strong> — Type: ${b.type_code} — Films: ${b.films_restants} — Site actuel: ${b.site_actuel||'Entrepôt'}`;
+      info.innerHTML=`<strong>${echapper(b.numero)}</strong> — Type: ${echapper(b.type_code)} — Films: ${parseInt(b.films_restants)||0} — Site actuel: ${echapper(b.site_actuel||'Entrepôt')}`;
     }
   },500);
 }

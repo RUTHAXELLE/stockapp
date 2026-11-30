@@ -492,7 +492,7 @@ function faConsulter(id) {
     document.getElementById('cs-objet').textContent      = f.objet || '—';
     const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     document.getElementById('cs-lignes').innerHTML = (res.data.lignes || []).map(l =>
-      `<tr><td>${l.numero_ligne}</td><td>${esc(l.designation)}</td><td>${l.quantite}</td><td>${esc(l.unite || '—')}</td></tr>`
+      `<tr><td>${esc(l.numero_ligne)}</td><td>${esc(l.designation)}</td><td>${l.quantite}</td><td>${esc(l.unite || '—')}</td></tr>`
     ).join('') || '<tr><td colspan="4" style="text-align:center;padding:16px;color:var(--muted)">Aucune ligne.</td></tr>';
     document.getElementById('consult-modal').classList.add('open');
   });

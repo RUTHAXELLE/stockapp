@@ -3054,7 +3054,7 @@ function renderBobinesRows(selectedIds){
 
 function buildBobineRow(selectedBobineId, idx){
   const opts = bobinesEnCours.map(b=>
-    `<option value="${b.id}" ${b.id==selectedBobineId?'selected':''}>${b.numero} — ${b.type_code||''} — ${b.films_restants} films restants</option>`
+    `<option value="${b.id}" ${b.id==selectedBobineId?'selected':''}>${echapper(b.numero)} — ${echapper(b.type_code||'')} — ${b.films_restants} films restants</option>`
   ).join('');
   const b = bobinesCache[selectedBobineId]||{};
   return `
@@ -3849,7 +3849,7 @@ async function viewPoint(id){
 
     <!-- Footer -->
     <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)">
-      <span>Enregistré par <strong style="color:var(--navy)">${p.agent||'—'}</strong></span>
+      <span>Enregistré par <strong style="color:var(--navy)">${echapper(p.agent||'—')}</strong></span>
       <span>${p.date_point}</span>
     </div>`;
 }
