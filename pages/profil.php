@@ -21,11 +21,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'update_info') {
-        $nom      = trim($_POST['nom']      ?? '');
-        $prenom   = trim($_POST['prenom']   ?? '');
+        // Mêmes règles qu'à la création du compte : lettres en majuscules,
+        // longueur bornée, téléphone à 10 chiffres. Le nom saisi ici était
+        // enregistré tel quel (revue de sécurité du 30/11/2026).
+        $nom      = format_nom_prenom($_POST['nom']    ?? '');
+        $prenom   = format_nom_prenom($_POST['prenom'] ?? '');
         $tel      = trim($_POST['telephone'] ?? '');
 
-        if (!$nom || !$prenom) json_response(false, 'Nom et prénom obligatoires.');
+        if (!$nom || !$prenom) json_response(false, 'Nom et prénom obligatoires (lettres uniquement).');
+        if (mb_strlen($nom) > 80 || mb_strlen($prenom) > 80)
+            json_response(false, 'Nom ou prénom trop long (80 caractères max).');
+        // Un ancien numéro (+225…) reste accepté tant qu'il n'est pas modifié.
+        $tel_actuel = (string)db_fetch_value("SELECT telephone FROM users WHERE id=?", [$user['id']]);
+        if ($tel !== '' && $tel !== $tel_actuel && !is_valid_telephone($tel))
+            json_response(false, 'Téléphone invalide (10 chiffres exactement).');
 
         $old = db_fetch_one("SELECT nom, prenom, telephone FROM users WHERE id = ?", [$user['id']]);
         db_query("UPDATE users SET nom=?, prenom=?, telephone=? WHERE id=?", [$nom, $prenom, $tel, $user['id']]);

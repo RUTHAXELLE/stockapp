@@ -119,6 +119,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $lignes     = json_decode($lignes_raw, true);
         if (!$site_id)     json_response(false,'Site obligatoire.');
         if (empty($lignes) || !is_array($lignes)) json_response(false,'Ajoutez au moins un article.');
+        if (mb_strlen($notes) > 2000) json_response(false, 'Notes trop longues (2000 caractères max).');
+        // Unité : celles du formulaire (UNITE, CARTON, BOBINE, BOITE) ; « unité »
+        // des anciennes fiches article vaut UNITE. Libellé borné à la colonne.
+        // Sans ce contrôle, n'importe quel texte envoyé était enregistré puis
+        // réaffiché (revue de sécurité du 30/11/2026).
+        foreach ($lignes as &$_lc) {
+            if (!is_array($_lc)) json_response(false, 'Ligne de commande invalide.');
+            $_un = strtoupper(strtr(trim((string)($_lc['unite'] ?? '')), ['é'=>'e','É'=>'E','î'=>'i','Î'=>'I']));
+            if ($_un === '') $_un = 'UNITE';
+            if (!in_array($_un, ['UNITE','CARTON','BOBINE','BOITE'], true))
+                json_response(false, 'Unité invalide : UNITE, CARTON, BOBINE ou BOITE.');
+            $_lc['unite']   = $_un;
+            $_lc['libelle'] = trim((string)($_lc['libelle'] ?? ''));
+            if ($_lc['libelle'] === '') json_response(false, 'Désignation manquante sur une ligne.');
+            if (mb_strlen($_lc['libelle']) > 200) json_response(false, 'Désignation trop longue (200 caractères max).');
+        }
+        unset($_lc);
         foreach ($lignes as $l) {
             $lib = trim((string)($l['libelle'] ?? '')) ?: 'une ligne';
             if (!in_array($l['type'] ?? 'article', CMD_TYPES_LIGNE, true))

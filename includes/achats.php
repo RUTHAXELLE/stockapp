@@ -2096,10 +2096,21 @@ function ach_statut_suivi_calcule(array $ligne): string {
 //    seulement — une correction ultérieure par un administrateur change le
 //    numéro sans réécrire la date d'origine. Toute saisie ou modification
 //    est tracée à l'audit.
+// N° DA / N° BC : une référence (lettres, chiffres, espace, - _ / . # ° et
+// parenthèses), 50 caractères au plus (taille de la colonne). Toute saisie
+// était acceptée et réaffichée (revue de sécurité du 30/11/2026).
+function ach_controler_reference(string $numero, string $quoi): void {
+    if (mb_strlen($numero) > 50)
+        throw new AchValidationException("Le numéro de $quoi est trop long (50 caractères max).");
+    if (!preg_match('~^[\p{L}\p{N}][\p{L}\p{N} ._/#°()-]*$~u', $numero))
+        throw new AchValidationException("Le numéro de $quoi ne peut contenir que des lettres, des chiffres, des espaces et - _ / . # ° ( ).");
+}
+
 function ach_saisir_da(int $suivi_id, string $numero_da, array $user, ?string $date_da = null): void {
     $uid       = (int)$user['id'];
     $numero_da = trim($numero_da);
     if ($numero_da === '') throw new AchValidationException('Le numéro de DA est obligatoire.');
+    ach_controler_reference($numero_da, 'DA');
 
     // La DA existe souvent avant sa saisie ici (papier, Sage) — sans date
     // réglable, date_da valait toujours « aujourd'hui », faussant tout calcul
@@ -2145,6 +2156,12 @@ function ach_saisir_bc(int $suivi_id, string $numero_bc, array $user, ?string $d
     $uid       = (int)$user['id'];
     $numero_bc = trim($numero_bc);
     if ($numero_bc === '') throw new AchValidationException('Le numéro de BC est obligatoire.');
+    ach_controler_reference($numero_bc, 'BC');
+    if ($date_livraison_prevue !== null && $date_livraison_prevue !== '') {
+        $_dl = DateTime::createFromFormat('!Y-m-d', $date_livraison_prevue);
+        if (!$_dl || $_dl->format('Y-m-d') !== $date_livraison_prevue)
+            throw new AchValidationException('Date de livraison prévue invalide.');
+    }
 
     $ligne = db_fetch_one("SELECT * FROM feb_suivi WHERE id=?", [$suivi_id]);
     if (!$ligne) throw new AchValidationException('Ligne de suivi introuvable.');

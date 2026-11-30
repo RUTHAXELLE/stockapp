@@ -234,6 +234,9 @@ function auth_create_user(array $data): array {
     if ($data['nom'] === '' || $data['prenom'] === '') {
         return ['success' => false, 'message' => 'Nom et prénom ne peuvent contenir que des lettres.'];
     }
+    if (mb_strlen($data['nom']) > 80 || mb_strlen($data['prenom']) > 80) {
+        return ['success' => false, 'message' => 'Nom ou prénom trop long (80 caractères max).'];
+    }
 
     // Email unique
     $exists = db_fetch_value("SELECT COUNT(*) FROM users WHERE email = ?", [strtolower($data['email'])]);

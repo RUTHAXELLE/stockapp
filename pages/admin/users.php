@@ -66,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $notif_mail = isset($_POST['notif_mail']) ? (int)!empty($_POST['notif_mail']) : null;
 
         if (!$nom || !$prenom || !$email) json_response(false, 'Nom, prénom et email obligatoires (lettres uniquement pour nom/prénom).');
+        if (mb_strlen($nom) > 80 || mb_strlen($prenom) > 80) json_response(false, 'Nom ou prénom trop long (80 caractères max).');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) json_response(false, 'Email invalide.');
         if ($tel !== '' && !is_valid_telephone($tel)) json_response(false, 'Téléphone invalide (10 chiffres exactement).');
         if ($err = users_controle_site_role($role_id, $site_id)) json_response(false, $err);

@@ -20,8 +20,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 
     // ── Mettre à jour les informations personnelles
     if ($action === 'update_profile') {
-        $prenom = trim($_POST['prenom'] ?? '');
-        $nom    = trim($_POST['nom']    ?? '');
+        // Mêmes règles qu'à la création du compte (revue de sécurité du 30/11/2026).
+        $prenom = format_nom_prenom($_POST['prenom'] ?? '');
+        $nom    = format_nom_prenom($_POST['nom']    ?? '');
         $tel    = trim($_POST['telephone'] ?? '');
         // L'email est l'identifiant de connexion et le canal de réinitialisation :
         // il n'est plus modifiable ici. Seul un administrateur peut le changer
@@ -29,9 +30,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $email  = $user['email'];
 
         if (!$prenom || !$nom)
-            json_response(false, 'Prénom et nom sont obligatoires.');
-        if (strlen($prenom) > 80 || strlen($nom) > 80)
+            json_response(false, 'Prénom et nom sont obligatoires (lettres uniquement).');
+        if (mb_strlen($prenom) > 80 || mb_strlen($nom) > 80)
             json_response(false, 'Nom ou prénom trop long (80 caractères max).');
+        // Un ancien numéro (+225…) reste accepté tant qu'il n'est pas modifié.
+        $tel_actuel = (string)db_fetch_value("SELECT telephone FROM users WHERE id=?", [$user['id']]);
+        if ($tel !== '' && $tel !== $tel_actuel && !is_valid_telephone($tel))
+            json_response(false, 'Téléphone invalide (10 chiffres exactement).');
 
         db_query(
             "UPDATE users SET prenom=?, nom=?, telephone=? WHERE id=?",
