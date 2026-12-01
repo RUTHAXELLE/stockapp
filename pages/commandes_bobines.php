@@ -317,6 +317,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     LEAST(COALESCE((
                         SELECT m.stock_avant FROM mouvements_bobines m
                         WHERE m.bobine_id=cbl.bobine_id AND m.type='transfert'
+                          AND m.motif NOT LIKE 'Déclarée absente%'
                         ORDER BY m.created_at DESC LIMIT 1
                     ), b.qte_initiale), b.qte_initiale) AS qte_livree,
                     cbl.statut AS statut_ligne
@@ -732,9 +733,11 @@ async function voirDetailCommande(cmdId, numCmd){
         <tbody>`;
 
   lignes.forEach((l,i)=>{
-    const livree   = parseInt(l.qte_livree) || parseInt(l.qte_initiale) || 0;
     const restants = parseInt(l.films_restants) || 0;
-    const consomme = livree > 0 ? livree - restants : 0;
+    let livree     = parseInt(l.qte_livree) || parseInt(l.qte_initiale) || 0;
+    // Stock au-dessus de la quantité livrée (inventaire) : référence = quantité de départ
+    if (restants > livree) livree = Math.max(parseInt(l.qte_initiale) || 0, restants);
+    const consomme = livree > 0 ? Math.max(0, livree - restants) : 0;
     const pct      = livree > 0 ? Math.round(consomme/livree*100) : 0;
     html+=`<tr style="background:${i%2===0?'white':'#f8fafc'};border-top:1px solid var(--border)">
       <td style="padding:9px 12px;font-family:monospace;font-weight:800;color:#06033A">${echapper(l.numero_bobine)}</td>

@@ -162,7 +162,7 @@ function inv_valider_bobines(array $inv, int $user_id): array {
             continue;
         }
         $bob = db_fetch_one(
-            "SELECT b.films_restants, b.site_id, b.statut, b.numero, s.nom AS site_nom
+            "SELECT b.films_restants, b.stock_systeme, b.site_id, b.statut, b.numero, s.nom AS site_nom
              FROM op_bobines b LEFT JOIN sites s ON s.id=b.site_id WHERE b.id=? FOR UPDATE OF b", [$l['bobine_id']]);
         if (!$bob) continue;
         $phy       = (int)$l['stock_physique'];

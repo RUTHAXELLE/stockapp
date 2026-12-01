@@ -147,7 +147,7 @@ function bab_declarer_absente(array $l, array $inv, array $bob, int $user_id): v
         "UPDATE op_bobines SET site_id=?, statut='absente', absente_site_id=?, absente_le=?, absente_inventaire_id=? WHERE id=?",
         [$entrepot, (int)$inv['site_id'], $inv['date_inventaire'], (int)$inv['id'], (int)$l['bobine_id']]
     );
-    $fr = (int)$bob['films_restants'];
+    $fr = (int)($bob['stock_systeme'] ?? $bob['films_restants']);
     db_query(
         "INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,ref_id,created_by)
          VALUES (?,?,?,?,?,?,?,?)",

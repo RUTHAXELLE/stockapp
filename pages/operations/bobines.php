@@ -491,15 +491,28 @@ if($f_version) {$where[]='t.version=?';    $params[]=$f_version;}
 if($f_search)  {$where[]='b.numero LIKE ?'; $params[]="%$f_search%";}
 $wsql = 'WHERE '.implode(' AND ',$where);
 
+// Quantité de référence des pourcentages « restants » et « consommé » : la
+// quantité livrée au site ; à défaut, ou quand le stock la dépasse (inventaire
+// qui a compté plus de films), la quantité de départ de la bobine. Le
+// pourcentage restant ne dépasse donc jamais 100 %.
+function bob_qte_ref(array $b, int $restants): int {
+    $ref = (int)($b['qte_livree'] ?? 0);
+    if ($ref <= 0 || $restants > $ref) $ref = max((int)($b['qte_initiale'] ?? 0), $restants);
+    return max(1, $ref);
+}
+
 $bobines = db_fetch_all(
     "SELECT b.*, s.nom AS site_nom, tv.libelle AS type_vehicule,
             t.format AS tb_format, t.version AS tb_version,
             -- Quantité réelle au moment de la dernière affectation (transfert)
             -- plafonnée à qte_initiale : une correction de la quantité
             -- initiale (500 → 499) doit se voir même après un transfert.
+            -- Le renvoi à l'entrepôt d'une bobine déclarée absente n'est pas
+            -- une livraison : il n'entre pas dans le calcul.
             LEAST(COALESCE(
                 (SELECT m.stock_avant FROM mouvements_bobines m
                  WHERE m.bobine_id=b.id AND m.type='transfert'
+                   AND m.motif NOT LIKE 'Déclarée absente%'
                  ORDER BY m.created_at DESC LIMIT 1),
                 b.qte_initiale
             ), b.qte_initiale) AS qte_livree,
@@ -631,8 +644,8 @@ $coord_types = db_fetch_all(
       </tr></thead>
       <tbody>
       <?php foreach($bobines as $b):
-        $qte_init  = (int)($b['qte_livree'] ?? $b['qte_initiale'] ?? 500);
         $restants  = (int)$b['films_restants'];
+        $qte_init  = bob_qte_ref($b, $restants);
         $consomme  = max(0, $qte_init - $restants);
         $pct_conso = $qte_init > 0 ? round($consomme / $qte_init * 100) : 0;
         $pct_rest  = $qte_init > 0 ? round($restants  / $qte_init * 100) : 0;
@@ -845,8 +858,8 @@ endif;
         <?php if(empty($bobines)): ?>
           <tr><td colspan="9" style="text-align:center;padding:40px;color:var(--muted)">Aucune bobine trouvée.</td></tr>
         <?php else: foreach($bobines as $b):
-          $qte_init  = max(1,(int)($b['qte_livree'] ?? $b['qte_initiale'] ?? 500));
           $restants  = (int)$b['stock_systeme'];
+          $qte_init  = bob_qte_ref($b, $restants);
           $consomme  = max(0, $qte_init - $restants);
           $pct       = round($restants/$qte_init*100);
           $pct_conso = round($consomme/$qte_init*100);
