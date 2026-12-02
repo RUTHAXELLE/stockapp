@@ -629,7 +629,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 // ── DONNÉES
 $where = ["e.categorie=?", in_array($f_statut_stock, ['epuise', 'perdu'], true) ? "e.actif=0" : "e.actif=1"]; $params = [$f_categorie];
 if ($f_site)   { $where[] = "e.site_id=?";          $params[] = $f_site; }
-if ($f_etat === 'ok') { $where[] = "e.etat IN ('neuf','bon')"; }
+// Opérationnel : tout ce qui fonctionne (neuf, bon état, usagé).
+if ($f_etat === 'ok') { $where[] = "e.etat IN ('neuf','bon','usage')"; }
 elseif ($f_etat)      { $where[] = "e.etat=?";       $params[] = $f_etat; }
 if ($f_type)   { $where[] = "e.nomenclature_id=?";   $params[] = $f_type; }
 if ($f_search) {
@@ -670,7 +671,7 @@ $equipements = db_fetch_all(
 $blocs_site_cond = $site_force ? "AND e.site_id=$site_force" : "";
 $blocs_type = db_fetch_all(
     "SELECT n.libelle, COUNT(e.id) AS nb_total,
-            SUM(CASE WHEN e.etat IN ('neuf','bon') THEN 1 ELSE 0 END) AS nb_ok,
+            SUM(CASE WHEN e.etat IN ('neuf','bon','usage') THEN 1 ELSE 0 END) AS nb_ok,
             SUM(CASE WHEN e.etat='hs' THEN 1 ELSE 0 END) AS nb_hs,
             SUM(CASE WHEN e.statut_stock='en_stock' THEN 1 ELSE 0 END) AS nb_stock
      FROM nomenclatures n
@@ -694,7 +695,8 @@ if ($f_type)   { $where_kpi[] = "e.nomenclature_id=?";  $params_kpi[] = $f_type;
 if ($f_search) { $where_kpi[] = "(e.numero_serie_interne LIKE ? OR e.marque LIKE ? OR e.modele LIKE ?)"; $params_kpi[] = "%$f_search%"; $params_kpi[] = "%$f_search%"; $params_kpi[] = "%$f_search%"; }
 $kpi = db_fetch_one(
     "SELECT COUNT(*) AS total,
-            SUM(CASE WHEN e.etat IN ('neuf','bon') THEN 1 ELSE 0 END) AS ok,
+            SUM(CASE WHEN e.etat IN ('neuf','bon','usage') THEN 1 ELSE 0 END) AS ok,
+            SUM(CASE WHEN e.etat='endommage' THEN 1 ELSE 0 END) AS endo,
             SUM(CASE WHEN e.etat='hs' THEN 1 ELSE 0 END) AS hs,
             SUM(CASE WHEN e.statut_stock='en_stock' THEN 1 ELSE 0 END) AS stock,
             SUM(CASE WHEN e.statut_stock='en_utilisation' THEN 1 ELSE 0 END) AS utilisation,
@@ -706,6 +708,7 @@ $kpi = db_fetch_one(
 $kpi_total     = (int)($kpi['total'] ?? 0);
 $kpi_ok        = (int)($kpi['ok'] ?? 0);
 $kpi_hs        = (int)($kpi['hs'] ?? 0);
+$kpi_endo      = (int)($kpi['endo'] ?? 0);
 $kpi_stock     = (int)($kpi['stock'] ?? 0);
 $kpi_fin_cycle = (int)($kpi['fin_cycle'] ?? 0);
 $kpi_utilisation = (int)($kpi['utilisation'] ?? 0);
@@ -729,17 +732,19 @@ $kpi_link = function(array $statut) use ($f_categorie, $f_site, $f_type, $f_sear
 $kpi_url_total    = $kpi_link([]);
 $kpi_url_ok       = $kpi_link(['etat' => 'ok']);
 $kpi_url_hs       = $kpi_link(['etat' => 'hs']);
+$kpi_url_endo     = $kpi_link(['etat' => 'endommage']);
 $kpi_url_stock    = $kpi_link(['statut_stock' => 'en_stock']);
 $kpi_url_fincycle = $kpi_link(['fin_cycle' => '1']);
 $kpi_url_utilisation = $kpi_link(['statut_stock' => 'en_utilisation']);
 $kpi_url_epuise      = $kpi_link(['statut_stock' => 'epuise']);
 $kpi_active_ok    = $f_etat === 'ok';
 $kpi_active_hs    = $f_etat === 'hs';
+$kpi_active_endo  = $f_etat === 'endommage';
 $kpi_active_stock = $f_statut_stock === 'en_stock';
 $kpi_active_fin   = $f_fin_cycle;
 $kpi_active_util   = $f_statut_stock === 'en_utilisation';
 $kpi_active_epuise = $f_statut_stock === 'epuise';
-$kpi_active_total = !$kpi_active_ok && !$kpi_active_hs && !$kpi_active_stock && !$kpi_active_fin && !$kpi_active_util && !$kpi_active_epuise;
+$kpi_active_total = !$kpi_active_ok && !$kpi_active_hs && !$kpi_active_endo && !$kpi_active_stock && !$kpi_active_fin && !$kpi_active_util && !$kpi_active_epuise;
 
 // ── EXPORT EXCEL
 if (isset($_GET['export'])) {
@@ -882,6 +887,7 @@ include __DIR__ . '/../templates/header.php';
 <div class="equip-kpis" id="equipKpis" data-live>
   <a href="<?= h($kpi_url_total) ?>" class="ek<?= $kpi_active_total?' ek-active':'' ?>" title="Voir tous les équipements">          <div class="ek-val"><?= $kpi_total ?></div>                                          <div class="ek-lbl">Total</div></a>
   <a href="<?= h($kpi_url_ok) ?>" class="ek green<?= $kpi_active_ok?' ek-active':'' ?>" title="Filtrer sur les équipements opérationnels">    <div class="ek-val" style="color:var(--success-d)"><?= $kpi_ok ?></div>                <div class="ek-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Opérationnels</div></a>
+  <a href="<?= h($kpi_url_endo) ?>" class="ek orange<?= $kpi_active_endo?' ek-active':'' ?>" title="Filtrer sur les équipements endommagés"><div class="ek-val" style="color:#b45309"><?= $kpi_endo ?></div><div class="ek-lbl"><i class="ph ph-warning-circle" aria-hidden="true"></i> Endommagés</div></a>
   <a href="<?= h($kpi_url_hs) ?>" class="ek red<?= $kpi_active_hs?' ek-active':'' ?>" title="Filtrer sur les équipements hors service">      <div class="ek-val" style="color:var(--danger-d)"><?= $kpi_hs ?></div>                 <div class="ek-lbl"><i class="ph ph-x-circle" aria-hidden="true"></i> Hors service</div></a>
   <a href="<?= h($kpi_url_stock) ?>" class="ek purple<?= $kpi_active_stock?' ek-active':'' ?>" title="Filtrer sur les équipements en stock">   <div class="ek-val" style="color:#8e44ad"><?= $kpi_stock ?></div>                    <div class="ek-lbl"><i class="ph ph-package" aria-hidden="true"></i> En stock</div></a>
   <a href="<?= h($kpi_url_fincycle) ?>" class="ek orange<?= $kpi_active_fin?' ek-active':'' ?>" title="Filtrer sur les équipements en fin de cycle sous 30 jours">   <div class="ek-val" style="color:#f39c12"><?= $kpi_fin_cycle ?></div>               <div class="ek-lbl"><i class="ph ph-warning" aria-hidden="true"></i> Fin cycle &lt;30j</div></a>
@@ -906,7 +912,7 @@ include __DIR__ . '/../templates/header.php';
 
   <select name="etat" onchange="equipFiltrer(this.form)" aria-label="Filtrer par état" style="padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;background:white;outline:none">
     <option value="">Tous états</option>
-    <option value="ok"        <?= $f_etat==='ok'?'selected':''        ?>>Opérationnel (neuf/bon)</option>
+    <option value="ok"        <?= $f_etat==='ok'?'selected':''        ?>>Opérationnel (neuf/bon/usagé)</option>
     <option value="neuf"      <?= $f_etat==='neuf'?'selected':''      ?>>Neuf</option>
     <option value="bon"       <?= $f_etat==='bon'?'selected':''       ?>>Bon état</option>
     <option value="usage"     <?= $f_etat==='usage'?'selected':''     ?>>Usagé</option>
