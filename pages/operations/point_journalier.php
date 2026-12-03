@@ -308,6 +308,75 @@ function _pj_msg_reception(array $cmd): string {
          . "Réceptionnez-la dans le menu Commandes avant de faire votre point journalier.";
 }
 
+// Éléments du point que le superviseur désigne dans une demande de
+// modification, pour que le chef de site sache quoi corriger. Gardés dans
+// op_points_journaliers.elements_modif (clés séparées par des virgules,
+// migration point_elements_modif). Sans la migration, les libellés sont
+// ajoutés en tête du motif.
+const PJ_ELEMENTS_MODIF = [
+    'infos'       => 'Informations générales (date, type, heures)',
+    'vehicules'   => 'Véhicules posés',
+    'duplicata'   => 'Duplicatas',
+    'postimmat'   => 'Post-Immat',
+    'films'       => 'Films utilisés par bobine',
+    'rivets'      => 'Consommation rivets',
+    'pmma'        => 'PMMA',
+    'complements' => 'Compléments (non posés, observations)',
+    'autre'       => 'Autre (voir le motif)',
+];
+function _pj_elements_modif_ok(): bool {
+    static $ok = null;
+    return $ok ??= db_colonne_existe('op_points_journaliers', 'elements_modif');
+}
+function _pj_libelles_elements(?string $cles): array {
+    $out = [];
+    foreach (explode(',', (string)$cles) as $k) {
+        $k = trim($k);
+        if (isset(PJ_ELEMENTS_MODIF[$k])) $out[] = PJ_ELEMENTS_MODIF[$k];
+    }
+    return $out;
+}
+
+// Point du site sous demande de modification et pas encore validé : à
+// corriger (rejete), corrigé mais pas renvoyé (brouillon), ou renvoyé et en
+// attente du superviseur. Le chef de site ne fait aucun autre point tant
+// qu'il n'est pas validé. $sauf_id : le point lui-même, qu'il doit pouvoir
+// corriger et renvoyer. Le motif reste sur le point après la correction
+// (jamais effacé) : c'est lui qui signale le point à corriger.
+function _pj_point_a_corriger(int $site_id, int $sauf_id = 0): ?array {
+    if (!$site_id) return null;
+    return db_fetch_one(
+        "SELECT id, date_point, type_point, statut, motif_rejet"
+        . (_pj_elements_modif_ok() ? ", elements_modif" : "") . "
+           FROM op_points_journaliers
+          WHERE site_id=? AND id<>? AND statut<>'valide'
+            AND (statut='rejete' OR (motif_rejet IS NOT NULL AND motif_rejet<>''))
+          ORDER BY date_point, id LIMIT 1",
+        [$site_id, $sauf_id]
+    );
+}
+function _pj_msg_point_a_corriger(array $pt, bool $detail = true): string {
+    $types = ['point_9h' => '9h', 'point_13h' => '13h', 'point_18h' => '18h'];
+    $nom   = 'votre point ' . (isset($types[$pt['type_point']]) ? $types[$pt['type_point']] . ' ' : '')
+           . 'du ' . date('d/m/Y', strtotime($pt['date_point']));
+    if ($pt['statut'] === 'en_attente_validation') {
+        $msg = ucfirst($nom) . ", corrigé, attend la validation du superviseur. "
+             . "Vous pourrez faire un nouveau point dès qu'il sera validé.";
+    } elseif ($pt['statut'] === 'brouillon') {
+        $msg = ucfirst($nom) . " a été corrigé mais pas encore "
+             . ($pt['type_point'] === 'point_18h' ? 'renvoyé au superviseur. Renvoyez-le' : 'validé. Validez-le')
+             . " avant de faire un nouveau point.";
+    } else {
+        $msg = "Le superviseur a demandé une modification sur $nom. Corrigez ce point et renvoyez-le : "
+             . "vous ne pourrez pas faire d'autre point tant qu'il n'est pas validé.";
+    }
+    if ($detail) {
+        if ($el = _pj_libelles_elements($pt['elements_modif'] ?? null)) $msg .= ' Éléments à corriger : ' . implode(', ', $el) . '.';
+        if (trim((string)$pt['motif_rejet']) !== '') $msg .= ' Motif : ' . trim((string)$pt['motif_rejet']);
+    }
+    return $msg;
+}
+
 function _site_bloque_ecart(int $site_id, string $date_today): ?string {
     $dernier_point = db_fetch_one(
         "SELECT date_point, statut, motif_rejet FROM op_points_journaliers
@@ -322,6 +391,10 @@ function _site_bloque_ecart(int $site_id, string $date_today): ?string {
     if (inv_bobines_recompte_apres($site_id, $date_prec, false)) return null;
     $jour  = date('d/m/Y', strtotime($date_prec));
     $motif = trim((string)($dernier_point['motif_rejet'] ?? ''));
+    // Point sous demande de modification, pas encore validé : le blocage et
+    // son message (avec les éléments à corriger) viennent de
+    // _pj_point_a_corriger(), appelé avant.
+    if ($dernier_point['statut'] === 'rejete' || ($motif !== '' && $dernier_point['statut'] !== 'valide')) return null;
     switch ($dernier_point['statut']) {
         case 'brouillon':
             return $motif !== ''
@@ -459,6 +532,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 
         // ── Blocage coordinateur si écart non résolu par GSB
         if (($user['role_slug'] ?? '') === 'coordinateur_site') {
+            // Point sous demande de modification, pas encore validé : seul ce
+            // point-là peut être enregistré (c'est sa correction).
+            $id_meme = (int)db_fetch_value(
+                "SELECT id FROM op_points_journaliers WHERE site_id=? AND date_point=? AND type_point=?",
+                [$site_id, $date_point, $type_point]);
+            if ($pt_corr = _pj_point_a_corriger($site_id, $id_meme)) json_response(false, _pj_msg_point_a_corriger($pt_corr));
             // Commande livrée, pas encore réceptionnée : à faire en premier,
             // le chef de site peut la régler tout de suite.
             if ($cmd_rcp = _pj_commande_a_receptionner($site_id)) json_response(false, _pj_msg_reception($cmd_rcp));
@@ -1012,6 +1091,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (($point['type_point'] ?? '') === 'point_18h')
             json_response(false, 'Le point 18h se soumet au superviseur pour validation.');
         if ($manque = _pj_elements_manquants($point)) json_response(false, _pj_msg_manquants($manque));
+        if ($pt_corr = _pj_point_a_corriger((int)$point['site_id'], $point_id)) json_response(false, _pj_msg_point_a_corriger($pt_corr));
         db_begin();
         try {
             // Règle 18h : un point 9h/13h ne retire pas de stock. S'il en avait
@@ -1034,6 +1114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (($point['type_point'] ?? '') !== 'point_18h') json_response(false, 'Seul le point 18h peut être soumis au superviseur.');
         if ($manque = _pj_elements_manquants($point)) json_response(false, _pj_msg_manquants($manque));
         if ($cmd_rcp = _pj_commande_a_receptionner((int)$point['site_id'])) json_response(false, _pj_msg_reception($cmd_rcp));
+        if ($pt_corr = _pj_point_a_corriger((int)$point['site_id'], $point_id)) json_response(false, _pj_msg_point_a_corriger($pt_corr));
         db_query("UPDATE op_points_journaliers SET statut='en_attente_validation' WHERE id=?", [$point_id]);
         // Notifier le superviseur
         $notif_targets = db_fetch_all(
@@ -1169,6 +1250,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (!$point) json_response(false, 'Point introuvable.');
         if (($point['created_by'] ?? 0) != $user['id']) json_response(false, 'Accès refusé : seul l\'auteur peut supprimer son brouillon.');
         if ($point['statut'] !== 'brouillon') json_response(false, 'Seul un point en brouillon peut être supprimé.');
+        if (trim((string)($point['motif_rejet'] ?? '')) !== '')
+            json_response(false, "Ce point fait l'objet d'une demande de modification du superviseur : corrigez-le et renvoyez-le pour validation, il ne peut pas être supprimé.");
         // Ne pas effacer le travail d'un superviseur sur une observation déjà prise en charge.
         $obs_suivies = (int)db_fetch_value(
             "SELECT COUNT(*) FROM op_observations WHERE point_id=? AND statut <> 'en_attente'", [$point_id]);
@@ -1223,6 +1306,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $point_id   = (int)($_POST['point_id']    ?? 0);
         $motif      = trim($_POST['motif_rejet']  ?? '');
         if (!$motif) json_response(false, 'Motif de la demande de modification obligatoire.');
+        $elements = array_values(array_intersect(array_keys(PJ_ELEMENTS_MODIF),
+            array_map('trim', explode(',', (string)($_POST['elements'] ?? '')))));
+        if (!$elements) json_response(false, 'Cochez au moins un élément à corriger.');
+        $libelles = _pj_libelles_elements(implode(',', $elements));
+        // Sans la colonne (migration pas encore jouée), les éléments restent
+        // lisibles en tête du motif.
+        if (!_pj_elements_modif_ok()) $motif = 'Éléments à corriger : ' . implode(', ', $libelles) . ' — ' . $motif;
         $point = db_fetch_one("SELECT * FROM op_points_journaliers WHERE id=?", [$point_id]);
         if (!$point) json_response(false, 'Point introuvable.');
         if (!in_array($point['statut'], ['en_attente_validation','brouillon']))
@@ -1283,15 +1373,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
           }
 
             // Marquer en modification demandée (statut DB inchangé : 'rejete')
-            db_query("UPDATE op_points_journaliers SET statut='rejete', motif_rejet=?, validated_by=?, validated_at=NOW() WHERE id=?",
-                [$motif, $user['id'], $point_id]);
+            db_query("UPDATE op_points_journaliers SET statut='rejete', motif_rejet=?, validated_by=?, validated_at=NOW()"
+                . (_pj_elements_modif_ok() ? ", elements_modif=?" : "") . " WHERE id=?",
+                _pj_elements_modif_ok() ? [$motif, $user['id'], implode(',', $elements), $point_id]
+                                        : [$motif, $user['id'], $point_id]);
 
             // Notifier le coordinateur
             $coord = db_fetch_one("SELECT u.id FROM users u WHERE u.id=?", [$point['created_by']]);
             if ($coord) {
                 db_query("INSERT INTO notifications (user_id,type,titre,message,lien) VALUES (?,?,?,?,?)",
                     [$coord['id'], 'info', '✏️ Modification demandée sur votre point journalier',
-                     "Le superviseur demande une modification de votre point journalier du ".fmt_date($point['date_point'],'d/m/Y').". Motif : $motif — corrigez-le puis renvoyez-le pour validation.",
+                     "Le superviseur demande une modification de votre point journalier du ".fmt_date($point['date_point'],'d/m/Y')
+                     . (_pj_elements_modif_ok() ? ". Éléments à corriger : " . implode(', ', $libelles) : '')
+                     . ". Motif : $motif — corrigez-le puis renvoyez-le pour validation. Aucun autre point ne peut être fait avant sa validation.",
                      '/pages/operations/point_journalier.php']);
             }
 
@@ -1564,6 +1658,9 @@ if ($role_slug_pj === 'coordinateur_site' && $user['site_id']) {
 // Commande livrée à réceptionner : bandeau dédié, avec le lien vers la commande
 $cmd_a_receptionner = ($role_slug_pj === 'coordinateur_site' && $user['site_id'])
     ? _pj_commande_a_receptionner((int)$user['site_id']) : null;
+// Point sous demande de modification, pas encore validé : bandeau dédié
+$pt_a_corriger = ($role_slug_pj === 'coordinateur_site' && $user['site_id'])
+    ? _pj_point_a_corriger((int)$user['site_id']) : null;
 
 // Corrections bobines en attente (pour coordinateur seulement)
 $corrections_en_attente = [];
@@ -1728,6 +1825,17 @@ include __DIR__ . '/../../templates/header.php';
 .pj-per-fl{display:inline-flex;align-items:center;justify-content:center;width:36px;height:44px;border:1.5px solid var(--border);border-radius:9px;color:var(--navy);text-decoration:none;background:white}
 .pj-per-fl:hover{border-color:var(--blue);color:var(--blue)}
 [data-theme="dark"] .pj-per-fl{background:#0F172A;border-color:#334155;color:#E2E8F0}
+/* Demande de modification : éléments désignés par le superviseur */
+.pj-modif-box{background:#FEF2F2;border:2px solid #FECACA;border-radius:12px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#7F1D1D}
+.pj-modif-chip{display:inline-block;background:#fee2e2;color:#991b1b;border:1px solid #fecaca;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;margin:2px 4px 2px 0}
+.form-section.fs-a-corriger{background:#FFF5F5;box-shadow:inset 0 0 0 2px #F87171;border-radius:12px;padding:12px}
+.form-section.fs-a-corriger .form-section-title h4::after{content:"À corriger";margin-left:8px;font-size:11px;font-weight:700;color:#fff;background:#DC2626;border-radius:6px;padding:2px 7px;vertical-align:middle}
+.dmod-elems{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-bottom:14px}
+.dmod-elem{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;padding:7px 9px;border:1px solid var(--border);border-radius:8px}
+.dmod-elem:has(input:checked){border-color:#F87171;background:#FFF1F2;color:#991B1B;font-weight:600}
+[data-theme="dark"] .pj-modif-box,[data-theme="dark"] .form-section.fs-a-corriger{background:rgba(239,68,68,.10);color:#FECACA}
+[data-theme="dark"] .dmod-elem:has(input:checked){background:rgba(239,68,68,.15);color:#FECACA}
+@media(max-width:600px){.dmod-elems{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){.point-grid{grid-template-columns:minmax(0,1fr)}.calc-grid{grid-template-columns:repeat(2,1fr)}.kpi-bar{grid-template-columns:repeat(2,1fr)}.pj-card{grid-template-columns:minmax(0,1fr)}}
 </style>
 
@@ -1760,7 +1868,9 @@ include __DIR__ . '/../../templates/header.php';
   <button class="btn btn-secondary" onclick="document.getElementById('mExportPj').classList.add('open')"><i class="ph ph-microsoft-excel-logo" aria-hidden="true"></i> Exporter</button>
   <?php endif; ?>
   <?php if(in_array($role_slug_pj, ['coordinateur_site','admin','superadmin'])): ?>
-  <?php if($cmd_a_receptionner && !$stock_bloque): ?>
+  <?php if($pt_a_corriger): ?>
+  <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Faites d'abord corriger et valider le point signalé"><i class="ph ph-lock" aria-hidden="true"></i> Point à corriger</button>
+  <?php elseif($cmd_a_receptionner && !$stock_bloque): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Réceptionnez d'abord la commande livrée"><i class="ph ph-lock" aria-hidden="true"></i> Commande à réceptionner</button>
   <?php elseif($stock_bloque): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed"><i class="ph ph-lock" aria-hidden="true"></i> Activité bloquée</button>
@@ -1771,6 +1881,36 @@ include __DIR__ . '/../../templates/header.php';
   </div>
 </div>
 
+<?php if($pt_a_corriger):
+    $pac_el = _pj_libelles_elements($pt_a_corriger['elements_modif'] ?? null); ?>
+<div role="alert" class="pj-modif-box" style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:16px 20px;margin-bottom:20px">
+  <span style="font-size:22px;flex-shrink:0;color:#DC2626"><i class="ph ph-pencil-simple-line" aria-hidden="true"></i></span>
+  <div style="flex:1;min-width:220px">
+    <div style="font-weight:800;color:#991B1B;font-size:14px;margin-bottom:4px">Point journalier à corriger avant tout nouveau point</div>
+    <div style="font-size:13px"><?= h(_pj_msg_point_a_corriger($pt_a_corriger, false)) ?></div>
+    <?php if($pac_el): ?>
+    <div style="margin-top:8px;font-size:13px"><strong>Éléments à corriger :</strong>
+      <?php foreach($pac_el as $lib): ?><span class="pj-modif-chip"><?= h($lib) ?></span><?php endforeach; ?>
+    </div>
+    <?php endif; ?>
+    <?php if(trim((string)$pt_a_corriger['motif_rejet']) !== ''): ?>
+    <div style="margin-top:6px;font-size:13px"><strong>Motif du superviseur :</strong> <?= h($pt_a_corriger['motif_rejet']) ?></div>
+    <?php endif; ?>
+  </div>
+  <?php if(in_array($pt_a_corriger['statut'], ['rejete', 'brouillon'], true)): ?>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-self:center">
+    <button class="btn btn-primary" onclick="editPoint(<?= (int)$pt_a_corriger['id'] ?>)"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Corriger le point</button>
+    <?php if($pt_a_corriger['statut'] === 'brouillon'): ?>
+      <?php if($pt_a_corriger['type_point'] === 'point_18h'): ?>
+    <button class="btn btn-success" onclick="soumettrePoint(<?= (int)$pt_a_corriger['id'] ?>)"><i class="ph ph-upload-simple" aria-hidden="true"></i> Renvoyer pour validation</button>
+      <?php else: ?>
+    <button class="btn btn-success" onclick="validerPointCoord(<?= (int)$pt_a_corriger['id'] ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Valider le point</button>
+      <?php endif; ?>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
 <?php if($cmd_a_receptionner): ?>
 <div role="alert" style="background:#FFF7ED;border:2px solid #FDBA74;border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
   <span style="font-size:22px;flex-shrink:0;color:#C2410C"><i class="ph ph-package" aria-hidden="true"></i></span>
@@ -2105,8 +2245,10 @@ foreach($points as $p):
   <!-- Statut + Actions -->
   <div class="pj-actions" style="flex-direction:column">
     <div class="pj-status" style="background:<?= $sc['bg'] ?>;color:<?= $sc['col'] ?>"><?= $sc['icon'] ?> <?= $sc['lbl'] ?></div>
-    <?php if($p['statut']==='rejete' && trim((string)($p['motif_rejet'] ?? '')) !== ''): ?>
+    <?php if($p['statut']!=='valide' && trim((string)($p['motif_rejet'] ?? '')) !== ''):
+        $p_el = _pj_libelles_elements($p['elements_modif'] ?? null); ?>
     <div style="max-width:320px;font-size:12px;color:#7f1d1d;background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;padding:6px 9px;text-align:left">
+      <?php if($p_el): ?><div style="margin-bottom:3px"><strong>À corriger :</strong> <?= h(implode(', ', $p_el)) ?></div><?php endif; ?>
       <strong>Motif du superviseur :</strong> <?= h($p['motif_rejet']) ?>
     </div>
     <?php endif; ?>
@@ -2231,6 +2373,7 @@ foreach($points as $p):
     </div>
     <div class="mbody">
       <div id="pAlert"></div>
+      <div id="p-modif-demande" class="pj-modif-box" role="alert" style="display:none"></div>
 
       <!-- Panneau calcul en temps réel (compact) -->
       <div class="calc-panel">
@@ -2261,7 +2404,7 @@ foreach($points as $p):
       </div>
 
       <!-- ① Informations générales -->
-      <div class="form-section fs-garde">
+      <div class="form-section fs-garde" data-elem="infos">
         <div class="form-section-title">
           <div class="form-section-num">1</div>
           <h4>Informations générales</h4>
@@ -2324,7 +2467,7 @@ foreach($points as $p):
       </div>
 
       <!-- ② Véhicules posés -->
-      <div class="form-section">
+      <div class="form-section" data-elem="vehicules">
         <div class="form-section-title">
           <div class="form-section-num">2</div>
           <h4 id="vehicules-poses-title"><?= $coord_site_operation === 'reimmat_post' ? 'Re-Immatriculation' : 'Véhicules posés' ?></h4>
@@ -2384,7 +2527,7 @@ foreach($points as $p):
           ['suffix' => 'PI',  'field' => 'postimmat', 'num' => 4, 'titre' => 'Post-Immat',  'bg' => '#fff3e0', 'color' => '#9a3412'],
       ];
       foreach ($reimmat_sections as $rs): ?>
-      <div class="form-section section-reimmat" id="section-<?= $rs['field'] ?>" style="display:none">
+      <div class="form-section section-reimmat" id="section-<?= $rs['field'] ?>" data-elem="<?= $rs['field'] ?>" style="display:none">
         <div class="form-section-title">
           <div class="form-section-num"><?= $rs['num'] ?></div>
           <h4><?= $rs['titre'] ?></h4>
@@ -2428,7 +2571,7 @@ foreach($points as $p):
       <?php endforeach; ?>
 
       <!-- ⑤ Consommation rivets -->
-      <div class="form-section">
+      <div class="form-section" data-elem="rivets">
         <div class="form-section-title">
           <div class="form-section-num">5</div>
           <h4>Consommation rivets</h4>
@@ -2471,7 +2614,7 @@ foreach($points as $p):
       </div><!-- /form-section ③ -->
 
       <!-- ④ PMMA -->
-      <div class="form-section">
+      <div class="form-section" data-elem="pmma">
         <div class="form-section-title">
           <div class="form-section-num">6</div>
           <h4>PMMA</h4>
@@ -2483,7 +2626,7 @@ foreach($points as $p):
       </div><!-- /form-section ④ -->
 
       <!-- ⑤ Films -->
-      <div class="form-section">
+      <div class="form-section" data-elem="films">
         <div class="form-section-title">
           <div class="form-section-num">7</div>
           <h4>Films utilisés par bobine</h4>
@@ -2495,7 +2638,7 @@ foreach($points as $p):
       </div><!-- /form-section ⑤ -->
 
       <!-- ⑥ Compléments -->
-      <div class="form-section fs-garde">
+      <div class="form-section fs-garde" data-elem="complements">
         <div class="form-section-title">
           <div class="form-section-num">8</div>
           <h4>Compléments</h4>
@@ -2556,7 +2699,7 @@ foreach($points as $p):
 </div>
 
 <div class="modal-overlay" id="mDemandeModif">
-  <div class="modal" style="width:480px">
+  <div class="modal" style="width:560px">
     <div class="mhdr">
       <h3><i class="ph ph-pencil-simple-line" aria-hidden="true"></i> Demander une modification</h3>
       <button class="mclose" onclick="document.getElementById('mDemandeModif').classList.remove('open')"><i class="ph ph-x" aria-hidden="true"></i></button>
@@ -2564,12 +2707,18 @@ foreach($points as $p):
     <div class="mbody">
       <input type="hidden" id="dmod-point-id" value="">
       <div id="dmod-info" style="background:#fee2e2;border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#991b1b;font-weight:600"></div>
+      <div style="font-size:13px;font-weight:600;margin-bottom:8px">Éléments à corriger *</div>
+      <div class="dmod-elems" id="dmod-elements">
+        <?php foreach (PJ_ELEMENTS_MODIF as $k => $lib): ?>
+        <label class="dmod-elem"><input type="checkbox" value="<?= h($k) ?>"> <?= h($lib) ?></label>
+        <?php endforeach; ?>
+      </div>
       <div class="form-group">
         <label>Motif de la demande *</label>
         <textarea class="form-control" id="dmod-motif" rows="3" placeholder="Expliquer ce qui doit être corrigé…"></textarea>
       </div>
       <div style="background:#fef3c7;border-radius:10px;padding:10px 14px;font-size:12px;color:#92400e;margin-top:12px">
-        <i class="ph ph-warning" aria-hidden="true"></i> La demande va <strong>restaurer le stock</strong> films et rivets déduits par ce point. Le coordinateur sera notifié et pourra corriger puis renvoyer le point.
+        <i class="ph ph-warning" aria-hidden="true"></i> La demande va <strong>restaurer le stock</strong> films et rivets déduits par ce point. Le coordinateur sera notifié, verra les éléments cochés et devra corriger puis renvoyer le point : il ne pourra faire aucun autre point avant que celui-ci soit validé.
       </div>
     </div>
     <div class="mfoot">
@@ -2781,7 +2930,25 @@ function toggleReimmatSections(){
   const titre = document.getElementById('vehicules-poses-title');
   if(titre) titre.textContent = show ? 'Re-Immatriculation' : 'Véhicules posés';
 }
+// Encart et sections « À corriger » du formulaire, d'après la demande de
+// modification du superviseur. p = null : formulaire vierge.
+const PJ_ELEMENTS_MODIF = <?= json_encode(PJ_ELEMENTS_MODIF, JSON_UNESCAPED_UNICODE) ?>;
+function marquerElementsModif(p){
+  const actif = !!(p && p.statut !== 'valide' && String(p.motif_rejet || '').trim());
+  const cles  = actif ? String(p.elements_modif || '').split(',').filter(k => PJ_ELEMENTS_MODIF[k]) : [];
+  document.querySelectorAll('#mPoint .form-section[data-elem]').forEach(s =>
+    s.classList.toggle('fs-a-corriger', cles.includes(s.dataset.elem)));
+  const box = document.getElementById('p-modif-demande');
+  if(!actif){ box.style.display = 'none'; box.innerHTML = ''; return; }
+  const esc = v => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  box.innerHTML = '<div style="font-weight:800;color:#991B1B;margin-bottom:6px"><i class="ph ph-pencil-simple-line" aria-hidden="true"></i> Modification demandée par le superviseur</div>'
+    + (cles.length ? '<div style="margin-bottom:6px"><strong>Éléments à corriger :</strong> '
+        + cles.map(k => '<span class="pj-modif-chip">' + esc(PJ_ELEMENTS_MODIF[k]) + '</span>').join('') + '</div>' : '')
+    + '<div><strong>Motif :</strong> ' + esc(p.motif_rejet) + '</div>';
+  box.style.display = '';
+}
 function resetPointForm(){
+  marquerElementsModif(null);
   TYPES_V.forEach(tv=>{
     const el=document.getElementById('nb-'+tv.code); if(el) el.value=0;
     const elDup=document.getElementById('nb-'+tv.code+'-DUP'); if(elDup) elDup.value=0;
@@ -3819,6 +3986,7 @@ async function viewPoint(id){
   const motifSection = p.motif_rejet ? `
     <div style="background:#fee2e2;border-radius:10px;padding:14px;margin-bottom:20px;border-left:3px solid #ef4444">
       <div style="font-size:12px;font-weight:700;color:#991b1b;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">✏️ Motif de la demande de modification</div>
+      ${String(p.elements_modif||'').split(',').filter(k => PJ_ELEMENTS_MODIF[k]).length ? `<div style="margin-bottom:6px;font-size:13px;color:#7f1d1d"><strong>Éléments à corriger :</strong> ${String(p.elements_modif).split(',').filter(k => PJ_ELEMENTS_MODIF[k]).map(k => `<span class="pj-modif-chip">${escEndo(PJ_ELEMENTS_MODIF[k])}</span>`).join('')}</div>` : ''}
       <div style="font-size:13px;color:#7f1d1d">${escEndo(p.motif_rejet)}</div>
     </div>` : '';
 
@@ -4005,6 +4173,7 @@ async function editPoint(id){
   });
   chargerEndommagementsSaisis(p.endommagements);
   recalcule();
+  marquerElementsModif(p);
   document.getElementById('mPoint').classList.add('open');
 }
 
@@ -4188,13 +4357,16 @@ function ouvrirDemandeModification(id, date){
   document.getElementById('dmod-point-id').value = id;
   document.getElementById('dmod-info').textContent = `Point journalier du ${date} — les films et rivets déduits seront restaurés.`;
   document.getElementById('dmod-motif').value = '';
+  document.querySelectorAll('#dmod-elements input').forEach(c => { c.checked = false; });
   document.getElementById('mDemandeModif').classList.add('open');
 }
 function confirmerDemandeModification(){
   const id     = document.getElementById('dmod-point-id').value;
   const motif  = document.getElementById('dmod-motif').value.trim();
+  const elements = [...document.querySelectorAll('#dmod-elements input:checked')].map(c => c.value);
+  if(!elements.length){alert('Cochez au moins un élément à corriger.');return;}
   if(!motif){alert('Veuillez saisir le motif de la demande de modification.');return;}
-  ap({action:'demander_modification_point', point_id:id, motif_rejet:motif}).then(d=>{
+  ap({action:'demander_modification_point', point_id:id, motif_rejet:motif, elements:elements.join(',')}).then(d=>{
     toast(d.message, d.success?'success':'danger');
     // En cas d'échec la fenêtre reste ouverte : le motif saisi n'est pas perdu.
     if(d.success){
