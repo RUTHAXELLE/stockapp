@@ -867,6 +867,16 @@ function ach_retenir_offre_lot(int $offre_id, array $user): array {
     try {
         db_query("UPDATE feb_offres SET retenue=0 WHERE feb_id=? AND lot=?", [$feb_id, $lot]);
         db_query("UPDATE feb_offres SET retenue=1 WHERE id=?", [$offre_id]);
+        // Une ligne « dérogée » vers le fournisseur de l'offre que l'on retient
+        // n'est plus une dérogation (cas : fournisseur choisi sur la ligne
+        // avant toute offre retenue). Elle redevient une ligne qui suit l'offre
+        // et reçoit sa part ci-dessous ; restée dérogée, elle était exclue de
+        // la somme contrôlée et le comparatif échouait (« 0 XOF »).
+        db_query(
+            "UPDATE feb_lignes SET fournisseur_derogation=0
+              WHERE feb_id=? AND lot=? AND fournisseur_derogation=1 AND fournisseur_id=?",
+            [$feb_id, $lot, (int)$offre['fournisseur_id']]
+        );
         // RG-09 : une ligne dérogée garde son fournisseur choisi à la main.
         // On compte les deux populations — l'appelant doit pouvoir dire la
         // vérité à l'écran, y compris « reporté sur 0 ligne ».
@@ -942,8 +952,12 @@ function ach_verifier_comparatif(int $feb_id): array {
         // lot ADM/OPERATION/FOURN_BUR : 427 000 XOF de lignes contre 2 000
         // XOF d'offre DMD, la ligne dérogée à 425 000 XOF chez INFOSOLUCES
         // comptée à tort dans la comparaison).
-        $lignes_suivies  = array_filter($lot['lignes'], fn($l) => !(int)$l['fournisseur_derogation']);
-        $lignes_derogees = array_filter($lot['lignes'], fn($l) => (int)$l['fournisseur_derogation']);
+        // Une ligne marquée dérogée mais chez le fournisseur de l'offre
+        // retenue (marquée avant la retenue) suit en fait cette offre.
+        $suit = fn($l) => !(int)$l['fournisseur_derogation']
+                       || (int)$l['fournisseur_id'] === (int)$offre['fournisseur_id'];
+        $lignes_suivies  = array_filter($lot['lignes'], $suit);
+        $lignes_derogees = array_filter($lot['lignes'], fn($l) => !$suit($l));
         $somme = array_sum(array_map(fn($l) => (int)$l['montant_ttc'], $lignes_suivies));
         if ($somme !== (int)$offre['montant_ttc']) {
             return ['ok' => false, 'message' =>

@@ -676,7 +676,7 @@ include __DIR__ . '/../../templates/header.php';
               <option value="<?= $f['id'] ?>" <?= (string)$l['fournisseur_id'] === (string)$f['id'] ? 'selected' : '' ?>><?= h($f['raison_sociale']) ?></option>
             <?php endforeach; ?>
           </select>
-          <?php if ($l['fournisseur_derogation']): ?><span class="derog-badge">Dérogée</span><?php endif; ?>
+          <?php if ($l['fournisseur_derogation'] && !($retenue && (int)$l['fournisseur_id'] === (int)$retenue['fournisseur_id'])): ?><span class="derog-badge">Dérogée</span><?php endif; ?>
         </td>
         <td>
           <input type="number" min="0" step="1" class="inline-input" style="max-width:140px" <?= $editable ? '' : 'disabled' ?>
