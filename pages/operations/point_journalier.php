@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/../../includes/notifications.php';
 require_once __DIR__ . '/../../includes/point_emuci_corrections.php';
 require_once __DIR__ . '/../../includes/inventaire.php';
+require_once __DIR__ . '/../../includes/periode.php';
 require_once __DIR__ . '/../../includes/validation_stock.php';
 require_once __DIR__ . '/../../includes/optoplate_comparaison.php';
 // Bobines réservées par une commande (inter-site) : plus utilisables ici.
@@ -1450,7 +1451,23 @@ if ($role_slug_pj === 'coordinateur_site') {
     // Superviseur et autres : peuvent voir tous les sites
     $f_site = (int)($_GET['site'] ?? 0);
 }
-$f_mois = trim($_GET['mois'] ?? date('Y-m'));
+// Période affichée : jour, semaine (lundi → dimanche) ou mois, le mois en
+// cours par défaut. Pas d'annuel ici : la liste charge chaque point.
+if (($_GET['periode'] ?? '') === 'annuel') $_GET['periode'] = 'mensuel';
+$P = periode_contexte();
+$pj_mot = ['journalier' => 'ce jour', 'hebdomadaire' => 'cette semaine'][$P['periode']] ?? 'ce mois';
+// Période précédente / suivante, pour les flèches du filtre
+$pj_pas = ['journalier' => '1 day', 'hebdomadaire' => '7 days'][$P['periode']] ?? null;
+$pj_nav = function (int $sens) use ($P, $pj_pas, $f_site, $role_slug_pj): string {
+    $q = ['periode' => $P['periode']];
+    if ($pj_pas) {
+        $q['jour'] = date('Y-m-d', strtotime($P['jour'] . ($sens > 0 ? ' +' : ' -') . $pj_pas));
+    } else {
+        $q['mois'] = date('Y-m', strtotime($P['mois'] . '-01 ' . ($sens > 0 ? '+' : '-') . '1 month'));
+    }
+    if ($role_slug_pj !== 'coordinateur_site' && $f_site > 0) $q['site'] = $f_site;
+    return '?' . http_build_query($q);
+};
 
 // Les brouillons ne sont visibles que par leur auteur (coordinateur)
 $filtre_brouillon = ($role_slug_pj === 'coordinateur_site')
@@ -1467,15 +1484,24 @@ $points = db_fetch_all(
      FROM op_points_journaliers p
      JOIN sites s ON s.id=p.site_id
      LEFT JOIN users u ON u.id=p.created_by
-     WHERE DATE_FORMAT(p.date_point,'%Y-%m')=?
+     WHERE p.date_point BETWEEN ? AND ?
        AND (? = 0 OR p.site_id=?)
        $filtre_brouillon
      ORDER BY p.date_point DESC, p.type_point DESC",
-    [$f_mois, $f_site, $f_site]
+    [$P['du'], $P['au'], $f_site, $f_site]
 );
 
-// KPIs du mois
-// Chiffres du mois : points 18h validés seulement (comme le tableau de bord) —
+// Export : en vue jour ou semaine, le formulaire reprend la période affichée
+// (fin bornée à aujourd'hui) ; en vue mensuelle il reste sur aujourd'hui.
+if ($pj_pas) {
+    $pj_exp_du = min($P['du'], date('Y-m-d'));
+    $pj_exp_au = min($P['au'], date('Y-m-d'));
+} else {
+    $pj_exp_du = $pj_exp_au = date('Y-m-d');
+}
+
+// KPIs de la période
+// Chiffres de la période : points 18h validés seulement (comme le tableau de bord) —
 // les 9h/13h, brouillons et points rejetés doublaient ou faussaient les totaux.
 $points_kpi  = array_filter($points, fn($p) => $p['statut'] === 'valide' && in_array($p['type_point'], ['point_18h', 'historique'], true));
 $kpi_engins  = array_sum(array_column($points_kpi, 'total_engins'));
@@ -1670,6 +1696,11 @@ include __DIR__ . '/../../templates/header.php';
 .point-preview .pp-stat{background:rgba(255,255,255,.1);border-radius:8px;padding:10px 14px;text-align:center}
 .point-preview .pp-stat .psv{font-size:22px;font-weight:900}
 .point-preview .pp-stat .psl{font-size:12px;opacity:.6;margin-top:2px}
+.pj-per-nav{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.pj-per{padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;background:white;outline:none;font-family:'DM Sans',sans-serif;max-width:100%}
+.pj-per-fl{display:inline-flex;align-items:center;justify-content:center;width:36px;height:44px;border:1.5px solid var(--border);border-radius:9px;color:var(--navy);text-decoration:none;background:white}
+.pj-per-fl:hover{border-color:var(--blue);color:var(--blue)}
+[data-theme="dark"] .pj-per-fl{background:#0F172A;border-color:#334155;color:#E2E8F0}
 @media(max-width:900px){.point-grid{grid-template-columns:minmax(0,1fr)}.calc-grid{grid-template-columns:repeat(2,1fr)}.kpi-bar{grid-template-columns:repeat(2,1fr)}.pj-card{grid-template-columns:minmax(0,1fr)}}
 </style>
 
@@ -1690,8 +1721,11 @@ include __DIR__ . '/../../templates/header.php';
         <i class="ph ph-map-pin" aria-hidden="true"></i> <?= h(db_fetch_value("SELECT nom FROM sites WHERE id=?", [$f_site]) ?? 'Mon site') ?>
       </span>
       <?php endif; ?>
-      <input type="month" name="mois" value="<?= h($f_mois) ?>" onchange="this.form.submit()" aria-label="Choisir le mois"
-             style="padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;outline:none">
+      <span class="pj-per-nav">
+        <a href="<?= h($pj_nav(-1)) ?>" class="pj-per-fl" aria-label="Période précédente" title="Période précédente"><i class="ph ph-caret-left" aria-hidden="true"></i></a>
+        <?= periode_selecteur($P, [], 'fsel pj-per', ['journalier', 'hebdomadaire', 'mensuel']) ?>
+        <a href="<?= h($pj_nav(1)) ?>" class="pj-per-fl" aria-label="Période suivante" title="Période suivante"><i class="ph ph-caret-right" aria-hidden="true"></i></a>
+      </span>
     </form>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1800,11 +1834,11 @@ $corrections_demandees = ($role_slug_pj === 'coordinateur_site' && $user['site_i
 <div class="kpi-bar">
   <div class="kpi-card">
     <div class="kpi-icon" style="background:#e3f2fd"><i class="ph ph-car" aria-hidden="true"></i></div>
-    <div><div class="kpi-val"><?= fmt_number($kpi_engins) ?></div><div class="kpi-lbl">Engins ce mois</div></div>
+    <div><div class="kpi-val"><?= fmt_number($kpi_engins) ?></div><div class="kpi-lbl">Engins <?= h($pj_mot) ?></div></div>
   </div>
   <div class="kpi-card">
     <div class="kpi-icon" style="background:#e8f5e9"><i class="ph ph-clipboard-text" aria-hidden="true"></i></div>
-    <div><div class="kpi-val"><?= fmt_number($kpi_plaques) ?></div><div class="kpi-lbl">Plaques ce mois</div></div>
+    <div><div class="kpi-val"><?= fmt_number($kpi_plaques) ?></div><div class="kpi-lbl">Plaques <?= h($pj_mot) ?></div></div>
   </div>
   <div class="kpi-card">
     <div class="kpi-icon" style="background:#f3e5f5"><i class="ph ph-wrench" aria-hidden="true"></i></div>
@@ -1945,14 +1979,14 @@ $corrections_demandees = ($role_slug_pj === 'coordinateur_site' && $user['site_i
 <!-- LISTE DES POINTS — CARDS -->
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
   <h3 style="font-family:'Montserrat',sans-serif;font-size:15px;font-weight:700;color:var(--navy)">
-    <i class="ph ph-clipboard-text" aria-hidden="true"></i> Points journaliers <span style="font-size:13px;font-weight:400;color:var(--muted)">(<?= count($points) ?>)</span>
+    <i class="ph ph-clipboard-text" aria-hidden="true"></i> Points journaliers <span style="font-size:13px;font-weight:400;color:var(--muted)">(<?= count($points) ?>) · <?= h($P['libelle']) ?></span>
   </h3>
 </div>
 
 <?php if(empty($points)): ?>
 <div style="background:white;border:1px solid var(--border);border-radius:14px;padding:48px;text-align:center;color:var(--muted)">
   <div style="font-size:40px;margin-bottom:12px"><i class="ph ph-clipboard-text" aria-hidden="true"></i></div>
-  <div style="font-size:15px;font-weight:600">Aucun point journalier ce mois</div>
+  <div style="font-size:15px;font-weight:600">Aucun point journalier <?= h($pj_mot) ?></div>
   <div style="font-size:13px;margin-top:4px">Cliquez sur "Nouveau point" pour commencer</div>
 </div>
 <?php else: ?>
@@ -2096,10 +2130,10 @@ foreach($points as $p):
       </p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
         <label style="font-size:12px;font-weight:600">Du
-          <input type="date" name="du" value="<?= date('Y-m-d') ?>" required class="form-control" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px">
+          <input type="date" name="du" value="<?= h($pj_exp_du) ?>" required class="form-control" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px">
         </label>
         <label style="font-size:12px;font-weight:600">Au
-          <input type="date" name="au" value="<?= date('Y-m-d') ?>" required class="form-control" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px">
+          <input type="date" name="au" value="<?= h($pj_exp_au) ?>" required class="form-control" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px">
         </label>
       </div>
       <?php if($role_slug_pj !== 'coordinateur_site'): ?>
