@@ -45,7 +45,7 @@ function periode_contexte(bool $avec_tout = false): array {
     $periode = in_array($_GET['periode'] ?? '', ['journalier','hebdomadaire','annuel'], true)
              ? $_GET['periode'] : 'mensuel';
 
-    $mois = trim($_GET['mois'] ?? date('Y-m'));
+    $mois = periode_mois_demande('mois', date('Y-m'));
     if (!preg_match('/^\d{4}-\d{2}$/', $mois)) $mois = date('Y-m');
     $jour = trim($_GET['jour'] ?? date('Y-m-d'));
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $jour) || !strtotime($jour)) $jour = date('Y-m-d');
@@ -197,7 +197,7 @@ function periode_comparaison(array $P): array {
         $au_b = $an_b . '-12-31';
         $lib = $lib_long = 'Année ' . $an_b;
     } else {
-        $mois_b = trim($_GET['mois_b'] ?? '');
+        $mois_b = periode_mois_demande('mois_b', '');
         if ($mode === 'an_prec') {
             $mois_b = ((int)substr($P['mois'],0,4) - 1) . substr($P['mois'],4);
         } elseif ($mode !== 'choisie' || !preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $mois_b)) {
@@ -287,6 +287,55 @@ function periode_liste_semaines(array $P, string $nom, string $choisi, string $c
 }
 
 /**
+ * Mois en deux champs, comme la semaine : l'annee (`<nom>_an`), puis le
+ * mois (`<nom>_num`, 01 a 12) — jusqu'au mois en cours seulement pour
+ * l'annee en cours. Le champ natif `type=month` melait les deux et
+ * n'existe ni sous Firefox ni sous Safari. periode_mois_demande()
+ * recompose la valeur AAAA-MM.
+ */
+function periode_liste_mois(array $P, string $nom, string $choisi, string $classe = 'month-inp'): string {
+    $h   = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+    $sub = ' onchange="this.form.submit()"';
+    $noms = [1=>'Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août',
+             'Septembre','Octobre','Novembre','Décembre'];
+    if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $choisi)) $choisi = date('Y-m');
+    $an  = (int)substr($choisi, 0, 4);
+    $num = (int)substr($choisi, 5, 2);
+    $fin = max(date('Y-m'), $choisi);
+
+    $o = '<select name="' . $h($nom . '_an') . '" class="' . $h($classe) . '"' . $sub
+       . ' aria-label="Choisir l\'année" title="Année">';
+    for ($y = max((int)substr($fin, 0, 4), $an); $y >= min((int)$P['annee_min'], $an); $y--) {
+        $o .= '<option value="' . $y . '"' . ($y === $an ? ' selected' : '') . '>' . $y . '</option>';
+    }
+    $o .= '</select>';
+
+    $dernier = $an < (int)substr($fin, 0, 4) ? 12 : (int)substr($fin, 5, 2);
+    $o .= '<select name="' . $h($nom . '_num') . '" class="' . $h($classe) . '"' . $sub
+        . ' aria-label="Choisir le mois" title="Mois">';
+    for ($m = 1; $m <= $dernier; $m++) {
+        $o .= '<option value="' . sprintf('%02d', $m) . '"' . ($m === $num ? ' selected' : '') . '>'
+            . $noms[$m] . '</option>';
+    }
+    return $o . '</select>';
+}
+
+/**
+ * Mois demande (AAAA-MM) : depuis les deux champs du selecteur
+ * (`<nom>_an` et `<nom>_num`), sinon depuis `<nom>` (fleches, liens).
+ * En changeant d'annee, le mois garde son numero sans depasser le mois
+ * en cours. $defaut si rien de valable.
+ */
+function periode_mois_demande(string $nom, string $defaut): string {
+    $an  = (int)($_GET[$nom . '_an'] ?? 0);
+    $num = (int)($_GET[$nom . '_num'] ?? 0);
+    if ($an >= 2000 && $an <= 2100 && $num >= 1 && $num <= 12) {
+        return min(sprintf('%04d-%02d', $an, $num), date('Y-m'));
+    }
+    return trim((string)($_GET[$nom] ?? $defaut));
+}
+
+/**
  * Annee changee dans le selecteur de semaine : $jour (semaine affichee
  * jusque-la) et $an (annee ISO choisie) ne concordent plus. On garde le
  * numero de semaine sur la nouvelle annee — S52 quand elle n'a pas de S53 —
@@ -341,8 +390,7 @@ function periode_selecteur_comparaison(array $P, array $C, string $classe = 'mon
             $out .= $annees('annee', (int)$P['annee'], "Choisir l'année analysée");
             break;
         case 'mensuel':
-            $out .= '<input type="month" name="mois" value="' . $h($P['mois']) . '" class="' . $h($classe)
-                  . '"' . $sub . ' aria-label="Choisir le mois analysé">';
+            $out .= periode_liste_mois($P, 'mois', $P['mois'], $classe);
             break;
         case 'hebdomadaire':
             $out .= $semaines('jour', $P['du']);
@@ -372,8 +420,7 @@ function periode_selecteur_comparaison(array $P, array $C, string $classe = 'mon
                 $out .= $annees('annee_b', (int)substr($C['du_b'], 0, 4), "Choisir l'année de comparaison");
                 break;
             case 'mensuel':
-                $out .= '<input type="month" name="mois_b" value="' . $h(substr($C['du_b'], 0, 7))
-                      . '" class="' . $h($classe) . '"' . $sub . ' aria-label="Choisir le mois de comparaison">';
+                $out .= periode_liste_mois($P, 'mois_b', substr($C['du_b'], 0, 7), $classe);
                 break;
             case 'hebdomadaire':
                 $out .= $semaines('jour_b', $C['du_b']);
@@ -416,8 +463,7 @@ function periode_selecteur(array $p, array $extra = [], string $classe = 'month-
         }
         $out .= '</select>';
     } elseif ($p['periode'] === 'mensuel') {
-        $out .= '<input type="month" name="mois" value="'.$h($p['mois']).'" class="'.$h($classe)
-              . '" onchange="this.form.submit()" aria-label="Choisir le mois">';
+        $out .= periode_liste_mois($p, 'mois', $p['mois'], $classe);
     } elseif ($p['periode'] === 'hebdomadaire') {
         $out .= periode_liste_semaines($p, 'jour', $p['du'], $classe);
     } else {
