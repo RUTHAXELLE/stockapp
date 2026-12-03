@@ -62,6 +62,7 @@ function periode_contexte(bool $avec_tout = false): array {
               'libelle'=>fmt_date($jour,'d/m/Y'), 'libelle_prec'=>fmt_date($prec,'d/m/Y'),
               'mot'=>"aujourd'hui", 'annee'=>(int)substr($jour,0,4)];
     } elseif ($periode === 'hebdomadaire') {
+        $jour     = periode_semaine_de_annee($jour, $_GET['jour_an'] ?? null);
         $prec     = date('o-W', strtotime($jour.' -7 days'));
         $lundi    = date('Y-m-d', strtotime($jour.' monday this week'));
         $dimanche = date('Y-m-d', strtotime($lundi.' +6 days'));
@@ -179,6 +180,7 @@ function periode_comparaison(array $P): array {
             if ((int) $d->format('W') !== $sem) $d->setISODate((int) date('o', strtotime($du_a)) - 1, 52);
             $du_b = $d->format('Y-m-d');
         } elseif ($mode === 'choisie' && $jour_b_ok) {
+            $jour_b = periode_semaine_de_annee($jour_b, $_GET['jour_b_an'] ?? null);
             $du_b = date('Y-m-d', strtotime($jour_b . ' monday this week'));
         } else {
             $du_b = date('Y-m-d', strtotime($du_a . ' -7 days'));
@@ -244,31 +246,61 @@ function periode_comparaison(array $P): array {
 }
 
 /**
- * Liste des semaines (« S38 · 14/09 → 20/09 »), de la semaine en cours (ou
- * de la semaine choisie si elle est posterieure) jusqu'a la premiere semaine
- * de l'annee du premier point, groupees par annee ISO. La valeur transmise
- * est le lundi de la semaine, ce que periode_contexte() lit dans `jour`.
+ * Semaine en deux champs : l'annee ISO (`<nom>_an`), puis la liste des
+ * semaines de cette annee (« S38 · 14/09 → 20/09 »), la plus recente en
+ * tete et jamais au-dela de la semaine en cours (ou de la semaine choisie
+ * si elle est posterieure). La valeur de la liste est le lundi de la
+ * semaine, ce que periode_contexte() lit dans `jour` (resp. `jour_b`).
+ * Changer d'annee renvoie le formulaire avec l'ancienne semaine et la
+ * nouvelle annee : periode_semaine_de_annee() reporte alors le meme
+ * numero de semaine sur l'annee choisie.
  * Le champ natif `type=week` n'existe ni sous Firefox ni sous Safari.
  */
 function periode_liste_semaines(array $P, string $nom, string $choisi, string $classe = 'month-inp'): string {
-    $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
-    $fin = max(date('Y-m-d', strtotime('monday this week')), $choisi);
-    $deb = date('Y-m-d', strtotime($P['annee_min'] . '-01-01 monday this week'));
-    $o = '<select name="' . $h($nom) . '" class="' . $h($classe) . '" onchange="this.form.submit()"'
-       . ' aria-label="Choisir la semaine">';
-    $groupe = null;
-    for ($l = $fin; $l >= $deb; $l = date('Y-m-d', strtotime($l . ' -7 days'))) {
-        $an = date('o', strtotime($l));
-        if ($an !== $groupe) {
-            if ($groupe !== null) $o .= '</optgroup>';
-            $o .= '<optgroup label="' . $h($an) . '">';
-            $groupe = $an;
-        }
+    $h   = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+    $sub = ' onchange="this.form.submit()"';
+    $choisi = date('Y-m-d', strtotime($choisi . ' monday this week'));
+    $an     = (int)date('o', strtotime($choisi));
+    $fin    = max(date('Y-m-d', strtotime('monday this week')), $choisi);
+
+    $o = '<select name="' . $h($nom . '_an') . '" class="' . $h($classe) . '"' . $sub
+       . ' aria-label="Choisir l\'année" title="Année">';
+    for ($y = max((int)date('o', strtotime($fin)), $an); $y >= min((int)$P['annee_min'], $an); $y--) {
+        $o .= '<option value="' . $y . '"' . ($y === $an ? ' selected' : '') . '>' . $y . '</option>';
+    }
+    $o .= '</select>';
+
+    $d = new DateTime();
+    $d->setISODate($an, 1);
+    $deb  = $d->format('Y-m-d');
+    $d->setISODate($an, (int)(new DateTime($an . '-12-28'))->format('W'));
+    $dern = min($d->format('Y-m-d'), $fin);
+
+    $o .= '<select name="' . $h($nom) . '" class="' . $h($classe) . '"' . $sub
+        . ' aria-label="Choisir la semaine" title="Semaine">';
+    for ($l = $dern; $l >= $deb; $l = date('Y-m-d', strtotime($l . ' -7 days'))) {
         $o .= '<option value="' . $l . '"' . ($l === $choisi ? ' selected' : '') . '>S'
             . (int)date('W', strtotime($l)) . ' · ' . date('d/m', strtotime($l)) . ' → '
             . date('d/m', strtotime($l . ' +6 days')) . '</option>';
     }
-    return $o . ($groupe !== null ? '</optgroup>' : '') . '</select>';
+    return $o . '</select>';
+}
+
+/**
+ * Annee changee dans le selecteur de semaine : $jour (semaine affichee
+ * jusque-la) et $an (annee ISO choisie) ne concordent plus. On garde le
+ * numero de semaine sur la nouvelle annee — S52 quand elle n'a pas de S53 —
+ * sans depasser la semaine en cours. Sans annee, ou deja concordante :
+ * $jour inchange.
+ */
+function periode_semaine_de_annee(string $jour, $an): string {
+    $an = (int)$an;
+    if ($an < 2000 || $an > 2100 || $an === (int)date('o', strtotime($jour))) return $jour;
+    $sem = (int)date('W', strtotime($jour));
+    $d = new DateTime();
+    $d->setISODate($an, $sem);
+    if ((int)$d->format('W') !== $sem) $d->setISODate($an, 52);
+    return min($d->format('Y-m-d'), date('Y-m-d', strtotime('monday this week')));
 }
 
 /**

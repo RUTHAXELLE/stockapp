@@ -288,6 +288,26 @@ function _pj_restaurer_si_deduit(array $point, bool $films_recomptes = false): b
 // qui restent en brouillon par construction, ne comptent pas. Chaque cas a
 // son message : le message « GSB » unique parlait d'écart de stock à un
 // coordinateur dont le point avait été rejeté par le superviseur.
+// Commande livrée au site (photo du BL signé par le livreur) et pas encore
+// réceptionnée : le chef de site la réceptionne avant tout nouveau point, sinon
+// son stock (bobines, rivets, PMMA) reste sans ce qui vient d'arriver. Renvoie
+// la plus ancienne en attente, ou null. Sans la migration
+// commandes_preparation_livreur, le statut livree_site n'existe pas : null.
+function _pj_commande_a_receptionner(int $site_id): ?array {
+    if (!$site_id || !db_colonne_existe('commandes', 'livree_at')) return null;
+    return db_fetch_one(
+        "SELECT id, numero_commande, livree_at FROM commandes
+          WHERE site_id=? AND statut='livree_site'
+          ORDER BY livree_at, id LIMIT 1",
+        [$site_id]
+    );
+}
+function _pj_msg_reception(array $cmd): string {
+    $quand = $cmd['livree_at'] ? ' le ' . date('d/m/Y à H:i', strtotime($cmd['livree_at'])) : '';
+    return "La commande {$cmd['numero_commande']} a été livrée à votre site$quand et attend votre réception. "
+         . "Réceptionnez-la dans le menu Commandes avant de faire votre point journalier.";
+}
+
 function _site_bloque_ecart(int $site_id, string $date_today): ?string {
     $dernier_point = db_fetch_one(
         "SELECT date_point, statut, motif_rejet FROM op_points_journaliers
@@ -439,6 +459,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 
         // ── Blocage coordinateur si écart non résolu par GSB
         if (($user['role_slug'] ?? '') === 'coordinateur_site') {
+            // Commande livrée, pas encore réceptionnée : à faire en premier,
+            // le chef de site peut la régler tout de suite.
+            if ($cmd_rcp = _pj_commande_a_receptionner($site_id)) json_response(false, _pj_msg_reception($cmd_rcp));
             $bloque = _site_bloque_ecart($site_id, $date_point);
             if ($bloque) json_response(false, $bloque);
         }
@@ -1010,6 +1033,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if ($point['statut'] !== 'brouillon') json_response(false, 'Ce point a déjà été soumis.');
         if (($point['type_point'] ?? '') !== 'point_18h') json_response(false, 'Seul le point 18h peut être soumis au superviseur.');
         if ($manque = _pj_elements_manquants($point)) json_response(false, _pj_msg_manquants($manque));
+        if ($cmd_rcp = _pj_commande_a_receptionner((int)$point['site_id'])) json_response(false, _pj_msg_reception($cmd_rcp));
         db_query("UPDATE op_points_journaliers SET statut='en_attente_validation' WHERE id=?", [$point_id]);
         // Notifier le superviseur
         $notif_targets = db_fetch_all(
@@ -1537,6 +1561,9 @@ if ($role_slug_pj === 'coordinateur_site' && $user['site_id']) {
         $stock_bloque_msg = $msg_ecart;
     }
 }
+// Commande livrée à réceptionner : bandeau dédié, avec le lien vers la commande
+$cmd_a_receptionner = ($role_slug_pj === 'coordinateur_site' && $user['site_id'])
+    ? _pj_commande_a_receptionner((int)$user['site_id']) : null;
 
 // Corrections bobines en attente (pour coordinateur seulement)
 $corrections_en_attente = [];
@@ -1733,7 +1760,9 @@ include __DIR__ . '/../../templates/header.php';
   <button class="btn btn-secondary" onclick="document.getElementById('mExportPj').classList.add('open')"><i class="ph ph-microsoft-excel-logo" aria-hidden="true"></i> Exporter</button>
   <?php endif; ?>
   <?php if(in_array($role_slug_pj, ['coordinateur_site','admin','superadmin'])): ?>
-  <?php if($stock_bloque): ?>
+  <?php if($cmd_a_receptionner && !$stock_bloque): ?>
+  <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Réceptionnez d'abord la commande livrée"><i class="ph ph-lock" aria-hidden="true"></i> Commande à réceptionner</button>
+  <?php elseif($stock_bloque): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed"><i class="ph ph-lock" aria-hidden="true"></i> Activité bloquée</button>
   <?php else: ?>
   <button class="btn btn-primary" onclick="openPointForm()">+ Nouveau point journalier</button>
@@ -1742,6 +1771,16 @@ include __DIR__ . '/../../templates/header.php';
   </div>
 </div>
 
+<?php if($cmd_a_receptionner): ?>
+<div role="alert" style="background:#FFF7ED;border:2px solid #FDBA74;border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+  <span style="font-size:22px;flex-shrink:0;color:#C2410C"><i class="ph ph-package" aria-hidden="true"></i></span>
+  <div style="flex:1;min-width:220px">
+    <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px">Commande à réceptionner avant votre point journalier</div>
+    <div style="color:#7C2D12;font-size:13px"><?= h(_pj_msg_reception($cmd_a_receptionner)) ?></div>
+  </div>
+  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/commandes.php?statut=livree_site') ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-package" aria-hidden="true"></i> Réceptionner la commande</a>
+</div>
+<?php endif; ?>
 <?php if($stock_bloque && $stock_bloque_msg): ?>
 <div style="background:#FEF2F2;border:2px solid #FECACA;border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;align-items:flex-start;gap:12px">
   <span style="font-size:22px;flex-shrink:0"><i class="ph ph-prohibit" aria-hidden="true"></i></span>
