@@ -51,6 +51,10 @@ $flux_ok       = cflux_actif();
 $is_magasinier = $role_slug === CFLUX_ROLE_ENTREPOT;   // prépare les lignes de son entrepôt (users.site_id)
 $is_livreur    = $role_slug === CFLUX_ROLE_LIVREUR;    // récupère et livre les commandes qu'on lui confie
 $est_admin     = in_array($role_slug, ['admin', 'superadmin'], true);
+// N+1 de l'Administration : autorise l'enlèvement d'une commande prête
+// (sql/migration_commandes_autorisation_enlevement.sql).
+$autor_actif   = $flux_ok && cflux_autorisation_active();
+$autor_ok      = $autor_actif && cflux_peut_autoriser($user);
 $ctx_prep      = ['admin' => $est_admin, 'gestionnaire' => $is_gestionnaire, 'magasinier' => $is_magasinier,
                   'coord' => $is_coord, 'site_id' => (int)($user['site_id'] ?? 0)];
 // Prix : ni le coordinateur, ni le magasinier d'entrepôt, ni le livreur
@@ -59,7 +63,11 @@ $voir_prix     = !$is_coord && !$is_magasinier && !$is_livreur;
 
 $site_force    = ($is_coord && $user['site_id']) ? (int)$user['site_id'] : 0;
 // Le magasin (option de la matrice) ouvre la page même sans commandes.can_read.
-if (!$is_gestionnaire) require_permission('commandes', 'can_read');
+// Le N+1 de l'Administration l'ouvre aussi, pour autoriser les enlèvements.
+if (!$is_gestionnaire && !$autor_ok) require_permission('commandes', 'can_read');
+// N+1 sans le droit du module : seulement les commandes à autoriser, et
+// celles dont il a autorisé ou refusé l'enlèvement.
+$autor_seul    = $autor_ok && !$is_gestionnaire && !can('commandes', 'can_read');
 $can_create    = can('commandes', 'can_create');
 $sites_list    = db_fetch_all("SELECT id,nom FROM sites WHERE actif=1 ORDER BY nom");
 // Dépôts depuis lesquels le gestionnaire expédie (entrepôt, magasin) —
@@ -79,8 +87,11 @@ const CMD_DECISIONS_LIGNE = ['valide', 'rejete', 'modification_demandee'];
 // Commande lisible par l'utilisateur : le coordinateur, son site seulement —
 // celui qui reçoit, ou celui qui fournit une commande inter-site.
 function cmd_visible(?array $cmd, int $site_force): bool {
-    global $is_magasinier, $is_livreur, $user;
+    global $is_magasinier, $is_livreur, $autor_seul, $user;
     if (!$cmd) return false;
+    if ($autor_seul)
+        return (($cmd['statut'] ?? '') === 'prete_enlevement' && !empty($cmd['livreur_id']))
+            || in_array((int)$user['id'], [(int)($cmd['enlevement_autorise_par'] ?? 0), (int)($cmd['enlevement_refuse_par'] ?? 0)], true);
     // Livreur : les commandes qu'on lui confie ; magasinier : celles dont une
     // ligne est servie par son entrepôt.
     if ($is_livreur)    return (int)($cmd['livreur_id'] ?? 0) === (int)$user['id'];
@@ -109,6 +120,9 @@ function cmd_peut_choisir_bob(array $cmd): bool {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     header('Content-Type: application/json');
     $action = $_POST['action'] ?? '';
+    // N+1 sans le droit du module : il consulte et autorise, rien d'autre.
+    if ($autor_seul && !in_array($action, ['autoriser_enlevement', 'refuser_enlevement', 'get_detail', 'get_lignes'], true))
+        json_response(false, 'Accès refusé.');
 
     // ── 1. Créer commande (coordinateur ou autre profil autorisé)
     if ($action === 'creer_commande') {
@@ -792,7 +806,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 }
                 // Prête mais pas encore récupérée : elle redevient à préparer.
                 if ($orig['statut'] === 'prete_enlevement') {
-                    db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL, livreur_affecte_at=NULL WHERE id=?", [(int)$orig['id']]);
+                    db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL, livreur_affecte_at=NULL" . cflux_sql_sans_autorisation() . " WHERE id=?", [(int)$orig['id']]);
                     cflux_prevenir_livreur_retire($orig, "une sortie diverse a été refusée, la commande est à repréparer");
                     $orig['statut'] = 'en_attente_livraison';
                     $orig['livreur_id'] = null;
@@ -1146,22 +1160,95 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (!$is_gestionnaire && !$est_admin) json_response(false, 'Accès refusé — Gestionnaire Stock requis.');
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
         $lid    = (int)($_POST['livreur_id'] ?? 0);
-        $cmd = db_fetch_one("SELECT * FROM commandes WHERE id=? AND statut='prete_enlevement'", [$cmd_id]);
-        if (!$cmd) json_response(false, 'Commande introuvable ou pas prête à enlever.');
         $liv = null;
         foreach (cflux_users_role(CFLUX_ROLE_LIVREUR) as $u) if ((int)$u['id'] === $lid) $liv = $u;
         if (!$liv) json_response(false, 'Livreur introuvable ou inactif.');
-        db_query("UPDATE commandes SET livreur_id=?, livreur_affecte_at=NOW() WHERE id=? AND statut='prete_enlevement'", [$lid, $cmd_id]);
+        // Sous verrou : un accord donné entre la lecture et l'écriture n'est
+        // pas effacé à tort.
+        db_begin();
+        try {
+            $cmd = db_fetch_one("SELECT * FROM commandes WHERE id=? AND statut='prete_enlevement' FOR UPDATE", [$cmd_id]);
+            if (!$cmd) throw new Exception('Commande introuvable ou pas prête à enlever.');
+            // L'accord du N+1 vaut pour un livreur : un autre livreur le fait
+            // retomber. Le même, redésigné, le garde s'il était déjà donné.
+            $garde = (int)$cmd['livreur_id'] === $lid && !empty($cmd['enlevement_autorise_at']);
+            $a_autoriser = $autor_actif && !$garde;
+            // Celui qui désigne le livreur ne peut pas autoriser l'enlèvement.
+            db_query("UPDATE commandes SET livreur_id=?, livreur_affecte_at=NOW()" . ($garde ? '' : cflux_sql_sans_autorisation())
+                   . ($a_autoriser ? ', enlevement_demande_par=?' : '') . " WHERE id=?",
+                $a_autoriser ? [$lid, $user['id'], $cmd_id] : [$lid, $cmd_id]);
+            db_commit();
+        } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
         $src = (int)($cmd['site_source_id'] ?? 0);
         $ou  = $src ? 'chez ' . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? 'le site fournisseur') : 'au dépôt';
         $dest = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$cmd['site_id']]) ?? '';
         notif_create('info', "🚚 Commande {$cmd['numero_commande']} à récupérer",
-            "Récupérez la commande $ou et livrez-la à $dest.", $lid, '/pages/commandes.php');
+            "Récupérez la commande $ou et livrez-la à $dest."
+            . ($a_autoriser ? " Attendez l'autorisation d'un N+1 de l'Administration avant de la récupérer : vous serez prévenu." : ''),
+            $lid, '/pages/commandes.php');
+        if ($a_autoriser) cflux_demander_autorisation($cmd, $liv['nom'], $dest, [$lid, (int)$user['id']]);
+        // Site fournisseur : rien ne se remet au livreur avant l'accord.
         if ($src) foreach (cis_coordinateurs($src) as $_uid)
             notif_create('info', "🚚 Sortie diverse {$cmd['numero_commande']} : enlèvement",
-                "{$liv['nom']} viendra la récupérer. Remettez-lui la marchandise et signez le bon de livraison.", $_uid, '/pages/commandes.php');
+                $a_autoriser
+                    ? "{$liv['nom']} viendra la récupérer une fois l'enlèvement autorisé par l'Administration. Ne lui remettez rien avant : vous serez prévenu."
+                    : "{$liv['nom']} viendra la récupérer. Remettez-lui la marchandise et signez le bon de livraison.",
+                $_uid, '/pages/commandes.php');
         audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, "Livreur désigné : {$liv['nom']}");
-        json_response(true, "{$liv['nom']} est désigné : il est prévenu.");
+        json_response(true, "{$liv['nom']} est désigné : il est prévenu."
+            . ($a_autoriser ? (cflux_n1_administration()
+                ? " Un N+1 de l'Administration doit maintenant autoriser l'enlèvement."
+                : " Aucun N+1 n'est désigné pour l'Administration (Admin → Départements) : l'administrateur autorise l'enlèvement en attendant.") : ''));
+    }
+
+    // ── Autoriser (ou refuser) l'enlèvement : N+1 de l'Administration
+    if ($action === 'autoriser_enlevement' || $action === 'refuser_enlevement') {
+        if (!$autor_actif) json_response(false, 'Migration commandes_autorisation_enlevement non jouée sur cette base.');
+        if (!$autor_ok) json_response(false, "Accès refusé — réservé aux N+1 du département Administration.");
+        $cmd_id = (int)($_POST['cmd_id'] ?? 0);
+        $liv_vu = (int)($_POST['livreur_id'] ?? 0);   // livreur affiché au N+1 quand il a cliqué
+        $refus  = $action === 'refuser_enlevement';
+        $motif  = trim((string)($_POST['motif'] ?? ''));
+        if ($refus && $motif === '') json_response(false, 'Le motif du refus est obligatoire.');
+        if (mb_strlen($motif) > 1000) json_response(false, 'Motif trop long (1 000 caractères au plus).');
+        db_begin();
+        try {
+            $cmd = db_fetch_one("SELECT * FROM commandes WHERE id=? FOR UPDATE", [$cmd_id]);
+            if (!$cmd || !cflux_attend_autorisation($cmd))
+                throw new Exception("Cette commande n'attend plus d'autorisation (déjà autorisée, livreur retiré ou préparation rouverte) : rechargez la page.");
+            if ((int)$cmd['livreur_id'] !== $liv_vu)
+                throw new Exception("Le livreur de cette commande a changé : rechargez la page pour voir qui doit la récupérer.");
+            if ($_raison = cflux_refus_autorisateur($cmd, $user)) throw new Exception($_raison);
+            if ($refus)
+                db_query("UPDATE commandes SET enlevement_refus_motif=?, enlevement_refuse_par=?, enlevement_refuse_at=NOW() WHERE id=?",
+                    [$motif, $user['id'], $cmd_id]);
+            else
+                db_query("UPDATE commandes SET enlevement_autorise_par=?, enlevement_autorise_at=NOW(),
+                                 enlevement_refus_motif=NULL, enlevement_refuse_par=NULL, enlevement_refuse_at=NULL WHERE id=?",
+                    [$user['id'], $cmd_id]);
+            audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, $refus ? "Enlèvement refusé : $motif" : 'Enlèvement autorisé');
+            db_commit();
+        } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
+        $nom = trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? ''));
+        if ($refus) {
+            foreach (array_unique(array_map('intval', users_fonction(FONCTION_MAGASIN))) as $_uid)
+                notif_create('info', "⛔ Commande {$cmd['numero_commande']} : enlèvement refusé",
+                    "$nom a refusé l'enlèvement (motif : $motif). Corrigez (rouvrez la préparation ou changez de livreur) : l'autorisation sera redemandée.",
+                    $_uid, '/pages/commandes.php');
+            json_response(true, "Refus enregistré : le gestionnaire de stock est prévenu.");
+        }
+        notif_create('info', "✅ Commande {$cmd['numero_commande']} : enlèvement autorisé",
+            "$nom a autorisé l'enlèvement : vous pouvez récupérer la commande.", (int)$cmd['livreur_id'], '/pages/commandes.php');
+        if (!empty($cmd['site_source_id'])) {
+            $_liv_nom = db_fetch_value("SELECT CONCAT(prenom,' ',nom) FROM users WHERE id=?", [(int)$cmd['livreur_id']]) ?? 'Le livreur';
+            foreach (cis_coordinateurs((int)$cmd['site_source_id']) as $_uid)
+                notif_create('info', "✅ Sortie diverse {$cmd['numero_commande']} : enlèvement autorisé",
+                    "$_liv_nom peut la récupérer. Remettez-lui la marchandise et signez le bon de livraison.", $_uid, '/pages/commandes.php');
+        }
+        foreach (array_unique(array_map('intval', users_fonction(FONCTION_MAGASIN))) as $_uid)
+            notif_create('info', "✅ Commande {$cmd['numero_commande']} : enlèvement autorisé",
+                "$nom a autorisé l'enlèvement : le livreur peut la récupérer.", $_uid, '/pages/commandes.php');
+        json_response(true, "Enlèvement autorisé : le livreur et le gestionnaire de stock sont prévenus.");
     }
 
     // ── Rouvrir la préparation d'une commande prête (pas encore récupérée)
@@ -1172,7 +1259,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         db_begin();
         try {
             $_avant = db_fetch_one("SELECT * FROM commandes WHERE id=? FOR UPDATE", [$cmd_id]);
-            $maj = db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL, livreur_affecte_at=NULL WHERE id=? AND statut='prete_enlevement'", [$cmd_id]);
+            $maj = db_query("UPDATE commandes SET statut='en_attente_livraison', livreur_id=NULL, livreur_affecte_at=NULL" . cflux_sql_sans_autorisation() . " WHERE id=? AND statut='prete_enlevement'", [$cmd_id]);
             if ($maj->rowCount() !== 1) throw new Exception('Commande introuvable, ou déjà récupérée par le livreur.');
             cflux_prevenir_livreur_retire($_avant, 'sa préparation a été rouverte');
             db_query("UPDATE commande_lignes SET prepare_at=NULL, prepare_par=NULL WHERE commande_id=?", [$cmd_id]);
@@ -1443,6 +1530,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     CASE WHEN uv.id IS NOT NULL THEN CONCAT(uv.prenom,' ',uv.nom) ELSE '' END AS validateur_nom,
                     f.numero AS feb_numero, " . ($cis_ok ? "src.nom" : "NULL") . " AS site_source_nom,
                     " . ($cis_ok ? "co.numero_commande" : "NULL") . " AS origine_numero,
+                    " . ($autor_actif ? "(SELECT CONCAT(ua.prenom,' ',ua.nom) FROM users ua WHERE ua.id = c.enlevement_autorise_par)" : "NULL") . " AS autorise_nom,
+                    " . ($autor_actif ? "(SELECT CONCAT(ux.prenom,' ',ux.nom) FROM users ux WHERE ux.id = c.enlevement_refuse_par)" : "NULL") . " AS refuse_nom,
                     " . ($flux_ok ? "(SELECT CONCAT(lv.prenom,' ',lv.nom) FROM users lv WHERE lv.id = c.livreur_id)" : "NULL") . " AS livreur_nom
              FROM commandes c
              LEFT JOIN sites s  ON s.id  = c.site_id
@@ -1659,6 +1748,7 @@ if (isset($_GET['bl'], $_GET['id'])) {
     $cmd = db_fetch_one(
         "SELECT c.*, s.nom AS site_nom, d.nom AS depot_nom, d.type AS depot_type,
                 " . ($flux_ok ? "(SELECT CONCAT(lv.prenom,' ',lv.nom) FROM users lv WHERE lv.id = c.livreur_id)" : "NULL") . " AS livreur_nom,
+                " . ($autor_actif ? "(SELECT CONCAT(ua.prenom,' ',ua.nom) FROM users ua WHERE ua.id = c.enlevement_autorise_par)" : "NULL") . " AS autorise_nom,
                 " . ($cis_ok ? "(SELECT co.numero_commande FROM commandes co WHERE co.id = c.commande_origine_id)" : "NULL") . " AS origine_numero,
                 CONCAT(u.prenom,' ',u.nom) AS agent,
                 CONCAT(ul.prenom,' ',ul.nom) AS expediteur_nom, ul.signature AS expediteur_signature,
@@ -1814,6 +1904,11 @@ $f_site   = $site_force ?: (int)($_GET['site']   ?? 0);
 $f_statut = trim($_GET['statut'] ?? '');
 $where = ['1=1']; $params = [];
 if ($flux_ok && $is_livreur) { $where[] = 'c.livreur_id=?'; $params[] = (int)$user['id']; }
+elseif ($autor_seul) {
+    $where[] = "((c.statut='prete_enlevement' AND c.livreur_id IS NOT NULL) OR c.enlevement_autorise_par=? OR c.enlevement_refuse_par=?)";
+    array_push($params, (int)$user['id'], (int)$user['id']);
+    if ($f_site) { $where[] = 'c.site_id=?'; $params[] = $f_site; }
+}
 elseif ($flux_ok && $is_magasinier) {
     [$_w, $_p] = cflux_sql_concerne_entrepot('c', (int)($user['site_id'] ?? 0));
     $where[] = $_w; array_push($params, ...$_p);
@@ -1823,7 +1918,11 @@ elseif ($flux_ok && $is_magasinier) {
 elseif ($site_force && $cis_ok) { $where[] = '(c.site_id=? OR c.site_source_id=?)'; $params[] = $site_force; $params[] = $site_force; }
 elseif ($site_force) { $where[] = 'c.site_id=?'; $params[] = $site_force; }
 elseif ($f_site)  { $where[] = 'c.site_id=?'; $params[] = $f_site; }
-if ($f_statut)    { $where[] = 'c.statut=?';  $params[] = $f_statut; }
+// « À autoriser » : prête, livreur désigné, sans l'accord du N+1.
+if ($f_statut === 'a_autoriser') {
+    $where[] = $autor_actif ? "c.statut='prete_enlevement' AND c.livreur_id IS NOT NULL AND c.enlevement_autorise_at IS NULL AND c.enlevement_refuse_at IS NULL" : '1=0';
+}
+elseif ($f_statut) { $where[] = 'c.statut=?';  $params[] = $f_statut; }
 
 // Ordre de la liste selon le rôle : d'abord ce que la personne doit traiter,
 // la plus récente en premier dans chaque statut.
@@ -1853,6 +1952,8 @@ $commandes = db_fetch_all(
             " . ($cis_ok ? "co.numero_commande" : "NULL") . " AS origine_numero,
             " . ($cis_ok ? "(SELECT COUNT(*) FROM commandes ch WHERE ch.commande_origine_id = c.id AND ch.site_source_id IS NOT NULL)" : "0") . " AS nb_sorties,
             " . ($flux_ok ? "(SELECT CONCAT(lv.prenom,' ',lv.nom) FROM users lv WHERE lv.id = c.livreur_id)" : "NULL") . " AS livreur_nom,
+            " . ($autor_actif ? "(SELECT CONCAT(ua.prenom,' ',ua.nom) FROM users ua WHERE ua.id = c.enlevement_autorise_par)" : "NULL") . " AS autorise_nom,
+            " . ($autor_actif ? "(SELECT CONCAT(ux.prenom,' ',ux.nom) FROM users ux WHERE ux.id = c.enlevement_refuse_par)" : "NULL") . " AS refuse_nom,
             " . ($flux_ok ? "SUM(CASE WHEN l.statut_ligne='valide' AND l.quantite > 0 THEN 1 ELSE 0 END)" : "0") . " AS nb_a_preparer,
             " . ($flux_ok ? "SUM(CASE WHEN l.statut_ligne='valide' AND l.quantite > 0 AND l.prepare_at IS NOT NULL THEN 1 ELSE 0 END)" : "0") . " AS nb_prepares,
             COUNT(l.id) AS nb_lignes,
@@ -2107,7 +2208,8 @@ $kpi_row = db_fetch_one(
             SUM(CASE WHEN c.statut='recu' THEN 1 ELSE 0 END) AS recu,
             SUM(CASE WHEN c.statut='modification_demandee' THEN 1 ELSE 0 END) AS a_corriger,
             SUM(CASE WHEN c.statut='en_attente_livraison' THEN 1 ELSE 0 END) AS a_preparer,
-            SUM(CASE WHEN c.statut='prete_enlevement' THEN 1 ELSE 0 END) AS pretes
+            SUM(CASE WHEN c.statut='prete_enlevement' THEN 1 ELSE 0 END) AS pretes,
+            " . ($autor_actif ? "SUM(CASE WHEN c.statut='prete_enlevement' AND c.livreur_id IS NOT NULL AND c.enlevement_autorise_at IS NULL AND c.enlevement_refuse_at IS NULL THEN 1 ELSE 0 END)" : "0") . " AS a_autoriser
      FROM commandes c
      WHERE ".implode(' AND ',$where_kpi),
     $params_kpi
@@ -2120,6 +2222,7 @@ $kpi = [
     'a_corriger'     => (int)($kpi_row['a_corriger'] ?? 0),
     'a_preparer'     => (int)($kpi_row['a_preparer'] ?? 0),
     'pretes'         => (int)($kpi_row['pretes'] ?? 0),
+    'a_autoriser'    => (int)($kpi_row['a_autoriser'] ?? 0),
 ];
 
 // ── Export PDF (Dompdf — pas de URL navigateur, couleurs marque, signatures)
@@ -2457,6 +2560,9 @@ function _bl_pdf(array $cmd): void {
       <tr>" . $info($inter ? 'Enlèvement organisé par' : 'Expédié par', $e($cmd['expediteur_nom'] ?: '-')) . $info('Demandeur', $e($cmd['agent'] ?: '-'))
             . $info('Quantité livrée / commandée', "$tot_liv / $tot_cmd") . "</tr>
     </table>"
+    . (!empty($cmd['autorise_nom']) ? "<div style='background:#f0fdf4;border:1px solid #bbf7d0;padding:7px 13px;margin-bottom:14px;font-size:10.5px'>
+        <b style='color:#15803d'>Enlèvement autorisé</b> par " . $e($cmd['autorise_nom']) . " (N+1 Administration)"
+        . (!empty($cmd['enlevement_autorise_at']) ? " le " . date('d/m/Y à H:i', strtotime($cmd['enlevement_autorise_at'])) : '') . "</div>" : '')
     . ($notes !== '' ? "<div style='background:#f0f7ff;border:1px solid #bfdbfe;padding:9px 13px;margin-bottom:14px'>
         <div style='font-size:9px;text-transform:uppercase;color:#1D4ED8;font-weight:700;letter-spacing:.5px;margin-bottom:4px'>Notes de livraison</div>
         <div style='font-size:11px'>" . nl2br($e($notes)) . "</div></div>" : '') . "
@@ -2586,6 +2692,8 @@ include __DIR__ . '/../templates/header.php';
 .liv-liste{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px;margin:0 0 26px;padding:0}
 @keyframes livNouveau{from{box-shadow:0 0 0 3px var(--primary-d)}to{box-shadow:var(--shadow)}}
 .liv-carte.live-nouveau{animation:livNouveau 3s cubic-bezier(.25,1,.5,1)}
+.liv-attente{margin:-6px 0 0;font-size:12.5px;line-height:1.45;color:#92400e}
+.liv-action:disabled{background:#F1F5F9;color:#64748b;border:1.5px dashed #CBD5E1;cursor:not-allowed}
 .liv-carte{min-width:0;display:flex;flex-direction:column;gap:14px;padding:16px;background:var(--white);border:1.5px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
 .liv-tete{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;min-width:0}
 .liv-num{font-family:'Plus Jakarta Sans',sans-serif;font-size:14.5px;font-weight:800;color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -2700,8 +2808,9 @@ $lbl_attente = $is_coord ? 'En attente de validation' : 'À valider';
 $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 ?>
 <?php if ($liv_vue):
-    $liv_a_recup  = count(array_filter($liv_cours, fn($c) => $c['statut'] === 'prete_enlevement'));
-    $liv_a_livrer = count($liv_cours) - $liv_a_recup;
+    // À récupérer : seulement ce que l'Administration a autorisé.
+    $liv_a_recup  = count(array_filter($liv_cours, fn($c) => $c['statut'] === 'prete_enlevement' && cflux_enlevement_autorise($c)));
+    $liv_a_livrer = count(array_filter($liv_cours, fn($c) => $c['statut'] === 'en_cours_livraison'));
     $liv_fmt = fn(?string $d) => $d ? date('d/m à H:i', strtotime($d)) : '';
 ?>
 <!-- ═══ ÉCRAN DU LIVREUR ═══ -->
@@ -2731,11 +2840,13 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
         $num = h($c['numero_commande']);
         $depart = $c['depart'] ? implode(' · ', array_map('h', $c['depart'])) : 'Dépôt (voir le bon de livraison)';
         $items = $c['items']; $plus = max(0, count($items) - 4); ?>
-    <li class="liv-carte" data-cle="<?= (int)$c['id'] ?>-<?= h($c['statut']) ?>">
+    <li class="liv-carte" data-cle="<?= (int)$c['id'] ?>-<?= h($c['statut']) ?><?= cflux_enlevement_autorise($c) ? '' : '-attente' ?>">
       <div class="liv-tete">
         <span class="liv-num"><?= $num ?></span>
         <?php if ($a_livrer): ?>
         <span class="liv-etat livrer"><i class="ph ph-truck" aria-hidden="true"></i> À livrer</span>
+        <?php elseif (!cflux_enlevement_autorise($c)): ?>
+        <span class="liv-etat attente"><i class="ph ph-hourglass" aria-hidden="true"></i> Autorisation attendue</span>
         <?php else: ?>
         <span class="liv-etat recup"><i class="ph ph-package" aria-hidden="true"></i> À récupérer</span>
         <?php endif; ?>
@@ -2783,6 +2894,11 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 
       <?php if ($a_livrer): ?>
       <button type="button" class="btn liv-action livrer" onclick="ouvrirLivrer(<?= (int)$c['id'] ?>,'<?= $num ?>')"><i class="ph ph-camera" aria-hidden="true"></i> Livrer (photo du BL)</button>
+      <?php elseif (!cflux_enlevement_autorise($c)): ?>
+      <button type="button" class="btn liv-action" disabled aria-describedby="livAut<?= (int)$c['id'] ?>"><i class="ph ph-hourglass" aria-hidden="true"></i> Récupérer</button>
+      <p class="liv-attente" id="livAut<?= (int)$c['id'] ?>"><?= !empty($c['enlevement_refuse_at'])
+          ? "Enlèvement refusé par l'Administration : ne la récupérez pas. Le gestionnaire de stock vous recontactera."
+          : "Attendez l'autorisation d'un N+1 de l'Administration : vous serez prévenu par notification." ?></p>
       <?php else: ?>
       <button type="button" class="btn btn-primary liv-action" onclick="recupererCommande(<?= (int)$c['id'] ?>,'<?= $num ?>',this)"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
       <?php endif; ?>
@@ -2819,7 +2935,14 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 <?php else: ?>
 <!-- ÉTAPES WORKFLOW (KPIs cliquables) -->
 <div class="cmd-steps" id="cmdSteps" data-live>
-  <?php if ($kpi_magasinier): /* magasinier : les étapes de son entrepôt */ ?>
+  <?php if ($autor_ok): /* N+1 de l'Administration : les enlèvements à autoriser d'abord */ ?>
+  <div class="step s-attente" onclick="filtrer('a_autoriser')">
+    <div class="s-num"><?= $kpi['a_autoriser'] ?></div>
+    <div class="s-lbl"><i class="ph ph-shield-check" aria-hidden="true"></i> Enlèvements à autoriser</div>
+  </div>
+  <?php endif; ?>
+  <?php if ($autor_seul): /* rien d'autre à suivre sans le droit du module */ ?>
+  <?php elseif ($kpi_magasinier): /* magasinier : les étapes de son entrepôt */ ?>
   <div class="step s-valide" onclick="filtrer('en_attente_livraison')">
     <div class="s-num"><?= $kpi['a_preparer'] ?></div>
     <div class="s-lbl"><i class="ph ph-clipboard-text" aria-hidden="true"></i> À préparer</div>
@@ -2880,6 +3003,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <option value="en_attente_livraison" <?= $f_statut==='en_attente_livraison'?'selected':'' ?>>📋 <?= $lbl_prepa ?></option>
       <?php if($flux_ok): ?>
       <option value="prete_enlevement" <?= $f_statut==='prete_enlevement'?'selected':'' ?>>📦 Prête à enlever</option>
+      <?php if($autor_actif): ?><option value="a_autoriser" <?= $f_statut==='a_autoriser'?'selected':'' ?>>🔐 Enlèvement à autoriser</option><?php endif; ?>
       <?php endif; ?>
       <option value="en_cours_livraison" <?= $f_statut==='en_cours_livraison'?'selected':'' ?>>🚚 En livraison</option>
       <?php if($flux_ok): ?>
@@ -2958,6 +3082,15 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <?php if($flux_ok && in_array($cmd['statut'], ['prete_enlevement','en_cours_livraison','livree_site'], true)): ?>
             <div style="font-size:11.5px;margin-top:4px;color:<?= $cmd['livreur_nom'] ? '#334155' : '#b45309' ?>;font-weight:600"><?= $cmd['livreur_nom'] ? 'Livreur : ' . h($cmd['livreur_nom']) : 'Livreur à désigner' ?></div>
             <?php endif; ?>
+            <?php if($autor_actif && $cmd['statut']==='prete_enlevement' && $cmd['livreur_id']): ?>
+              <?php if(!empty($cmd['enlevement_autorise_at'])): ?>
+              <div style="font-size:11.5px;margin-top:4px;color:#15803d;font-weight:700"><i class="ph ph-shield-check" aria-hidden="true"></i> Enlèvement autorisé par <?= h($cmd['autorise_nom'] ?? '') ?></div>
+              <?php elseif(!empty($cmd['enlevement_refuse_at'])): ?>
+              <div style="font-size:11.5px;margin-top:4px;color:#b91c1c;font-weight:700"><i class="ph ph-prohibit" aria-hidden="true"></i> Enlèvement refusé par <?= h($cmd['refuse_nom'] ?? '') ?> : <?= h($cmd['enlevement_refus_motif']) ?></div>
+              <?php else: ?>
+              <div style="font-size:11.5px;margin-top:4px;color:#b45309;font-weight:700"><i class="ph ph-hourglass" aria-hidden="true"></i> En attente d'autorisation (N+1 Administration)</div>
+              <?php endif; ?>
+            <?php endif; ?>
             <?php if($cmd['statut']==='livree_site'): ?>
             <div style="font-size:11.5px;margin-top:4px;color:#b45309;font-weight:700">À réceptionner<?= !empty($cmd['livree_at']) ? ' · livrée le ' . date('d/m/Y à H:i', strtotime($cmd['livree_at'])) : '' ?></div>
             <?php endif; ?>
@@ -3012,8 +3145,20 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
               <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirAffectation(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,<?= (int)($cmd['livreur_id'] ?? 0) ?>)"><i class="ph ph-user-gear" aria-hidden="true"></i> <?= $cmd['livreur_id'] ? 'Changer de livreur' : 'Désigner le livreur' ?></button>
               <button class="btn btn-secondary btn-sm" title="Rouvrir la préparation" aria-label="Rouvrir la préparation" onclick="rouvrirPreparation(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i></button>
               <?php endif; ?>
+              <?php if($autor_ok && cflux_attend_autorisation($cmd)): ?>
+                <?php if($_raison = cflux_refus_autorisateur($cmd, $user)): ?>
+              <span class="btn btn-sm" style="background:#F1F5F9;color:#475569;border:1.5px dashed #CBD5E1;cursor:default;white-space:nowrap" title="<?= h($_raison) ?>"><i class="ph ph-user-switch" aria-hidden="true"></i> Autorisation par un autre N+1</span>
+                <?php else: ?>
+              <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="autoriserEnlevement(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,<?= js_str($cmd['livreur_nom'] ?? '') ?>,<?= (int)$cmd['livreur_id'] ?>)"><i class="ph ph-shield-check" aria-hidden="true"></i> Autoriser l'enlèvement</button>
+              <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5;white-space:nowrap" onclick="refuserEnlevement(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>,<?= (int)$cmd['livreur_id'] ?>)"><i class="ph ph-x" aria-hidden="true"></i> Refuser</button>
+                <?php endif; ?>
+              <?php endif; ?>
               <?php if($cmd['statut']==='prete_enlevement' && $cmd['livreur_id'] && ($_mon_livreur || $est_admin)): ?>
+                <?php if(cflux_enlevement_autorise($cmd)): ?>
               <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="recupererCommande(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-package" aria-hidden="true"></i> Récupérer</button>
+                <?php else: ?>
+              <span class="btn btn-sm" style="background:#F1F5F9;color:#475569;border:1.5px dashed #CBD5E1;cursor:default;white-space:nowrap" title="Un N+1 de l'Administration doit autoriser l'enlèvement"><i class="ph ph-hourglass" aria-hidden="true"></i> Autorisation attendue</span>
+                <?php endif; ?>
               <?php endif; ?>
               <?php if($cmd['statut']==='en_cours_livraison' && $cmd['livreur_id'] && ($_mon_livreur || $est_admin)): ?>
               <button class="btn btn-success btn-sm" style="white-space:nowrap" onclick="ouvrirLivrer(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-hand-arrow-down" aria-hidden="true"></i> Livrer</button>
@@ -3663,6 +3808,17 @@ async function rouvrirPreparation(id, num){
   const d = await ap({action:'rouvrir_preparation', cmd_id:id});
   if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); } else toast(d.message,'danger');
 }
+async function autoriserEnlevement(id, num, livreur, livreurId){
+  if (!confirm(`Autoriser l'enlèvement de la commande ${num}${livreur ? ' par ' + livreur : ''} ? Le livreur pourra la récupérer.`)) return;
+  const d = await ap({action:'autoriser_enlevement', cmd_id:id, livreur_id:livreurId});
+  if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); } else toast(d.message,'danger');
+}
+async function refuserEnlevement(id, num, livreurId){
+  const motif = (prompt(`Refuser l'enlèvement de la commande ${num} ?\n\nLe gestionnaire de stock sera prévenu.\nMotif (obligatoire) :`) || '').trim();
+  if (!motif) return;
+  const d = await ap({action:'refuser_enlevement', cmd_id:id, motif, livreur_id:livreurId});
+  if (d.success) { toast(d.message,'success'); setTimeout(()=>location.reload(),800); } else toast(d.message,'danger');
+}
 async function recupererCommande(id, num, btn){
   if (!confirm(`Confirmer que vous avez récupéré la commande ${num} ? Le stock des dépôts sera débité.`)) return;
   if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }   // aria-busy : pas d'actualisation pendant l'envoi
@@ -3791,7 +3947,10 @@ async function voirDetail(id, numero, versEcarts) {
   document.getElementById('detail-site').textContent  = (cmd.site_nom || '—')
     + (cmd.site_source_nom ? ` ← fourni par ${cmd.site_source_nom} (sortie diverse${cmd.origine_numero ? ' de ' + cmd.origine_numero : ''}${cmd.accepte_at ? '' : ', à accepter'}${cmd.chauffeur ? ' · chauffeur ' + cmd.chauffeur : ''})` : '')
     + (!cmd.site_source_nom && cmd.origine_numero ? ` (reprise de ${cmd.origine_numero})` : '')
-    + (cmd.livreur_nom ? ` · Livreur : ${cmd.livreur_nom}` : '');
+    + (cmd.livreur_nom ? ` · Livreur : ${cmd.livreur_nom}` : '')
+    + (cmd.autorise_nom ? ` · Enlèvement autorisé par ${cmd.autorise_nom}${cmd.enlevement_autorise_at ? ' le ' + cmd.enlevement_autorise_at.substring(0,16).replace(/^(\d{4})-(\d\d)-(\d\d)[ T]/, '$3/$2/$1 à ') : ''}`
+       : (cmd.refuse_nom ? ` · Enlèvement refusé par ${cmd.refuse_nom} : ${cmd.enlevement_refus_motif || ''}`
+       : (cmd.statut === 'prete_enlevement' && cmd.livreur_id && 'enlevement_autorise_at' in cmd ? ' · Enlèvement en attente d’autorisation (N+1 Administration)' : '')));
   {
     const ds = document.getElementById('detail-site');
     const old = document.getElementById('detail-photo-livraison'); if (old) old.remove();

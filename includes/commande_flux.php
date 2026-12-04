@@ -211,6 +211,81 @@ function cflux_prevenir_livreur_retire(array $cmd, string $raison): void {
         (int)$cmd['livreur_id'], '/pages/commandes.php');
 }
 
+// ── Autorisation d'enlèvement (sql/migration_commandes_autorisation_enlevement.sql)
+//    Une commande prête, livreur désigné, n'est récupérée qu'après l'accord
+//    d'un N+1 du département Administration (user_departements.is_n1,
+//    Admin → Départements). Sans N+1 désigné, l'administrateur autorise :
+//    sinon les commandes resteraient bloquées sans personne pour les lever.
+const CFLUX_DEPT_AUTORISATION = 'ADMINISTRATION';
+
+function cflux_autorisation_active(): bool {
+    static $a = null;
+    return $a ??= db_colonne_existe('commandes', 'enlevement_autorise_at');
+}
+
+/** N+1 actifs du département Administration. */
+function cflux_n1_administration(): array {
+    static $ids = null;
+    return $ids ??= array_map('intval', array_column(db_fetch_all(
+        "SELECT DISTINCT ud.user_id
+           FROM user_departements ud
+           JOIN departements d ON d.id = ud.departement_id AND d.actif = 1
+           JOIN users u ON u.id = ud.user_id AND u.actif = 1
+          WHERE d.code = ? AND ud.is_n1 = 1", [CFLUX_DEPT_AUTORISATION]), 'user_id'));
+}
+
+/** Qui autorise : les N+1 de l'Administration, à défaut les administrateurs. */
+function cflux_autorisateurs(): array {
+    return cflux_n1_administration() ?: array_map('intval', array_column(db_fetch_all(
+        "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
+          WHERE r.slug IN ('admin','superadmin') AND u.actif = 1"), 'id'));
+}
+
+function cflux_peut_autoriser(array $user): bool {
+    return cflux_autorisation_active() && in_array((int)($user['id'] ?? 0), cflux_autorisateurs(), true);
+}
+
+/** Commande prête, livreur désigné, en attente de l'accord. */
+function cflux_attend_autorisation(array $cmd): bool {
+    return cflux_autorisation_active() && ($cmd['statut'] ?? '') === 'prete_enlevement'
+        && !empty($cmd['livreur_id']) && empty($cmd['enlevement_autorise_at']);
+}
+
+/** L'enlèvement peut-il avoir lieu ? (accord donné, ou étape absente de la base) */
+function cflux_enlevement_autorise(array $cmd): bool {
+    return !cflux_autorisation_active() || !empty($cmd['enlevement_autorise_at']);
+}
+
+/** Fragment de SET qui efface l'accord (livreur changé, préparation rouverte). */
+function cflux_sql_sans_autorisation(): string {
+    return cflux_autorisation_active()
+        ? ', enlevement_autorise_par=NULL, enlevement_autorise_at=NULL, enlevement_refus_motif=NULL, enlevement_refuse_par=NULL, enlevement_refuse_at=NULL'
+        : '';
+}
+
+/**
+ * Pourquoi cet utilisateur ne peut pas autoriser l'enlèvement de cette
+ * commande (null s'il le peut) : ni le livreur, ni celui qui l'a désigné —
+ * l'accord est le regard d'une seconde personne.
+ */
+function cflux_refus_autorisateur(array $cmd, array $user): ?string {
+    $uid = (int)($user['id'] ?? 0);
+    if ((int)($cmd['livreur_id'] ?? 0) === $uid)
+        return "Vous êtes le livreur de cette commande : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
+    if ((int)($cmd['enlevement_demande_par'] ?? 0) === $uid)
+        return "Vous avez désigné le livreur de cette commande : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
+    return null;
+}
+
+/** Demande l'accord aux autorisateurs (livreur tout juste désigné), sauf au
+ *  livreur et à celui qui l'a désigné. */
+function cflux_demander_autorisation(array $cmd, string $livreur_nom, string $dest, array $sauf = []): void {
+    foreach (array_diff(cflux_autorisateurs(), array_map('intval', $sauf)) as $uid)
+        notif_create('info', "🔐 Commande {$cmd['numero_commande']} : enlèvement à autoriser",
+            "$livreur_nom doit récupérer la commande pour $dest. Autorisez l'enlèvement (ou refusez-le) depuis la page Commandes.",
+            $uid, '/pages/commandes.php?statut=a_autoriser');
+}
+
 /**
  * Enlèvement par le livreur : la commande quitte ses dépôts. Débite chaque
  * dépôt de la quantité préparée (bloquant si insuffisant), trace les bobines,
@@ -223,8 +298,13 @@ function cflux_enlever(array $cmd, array $user): string {
     $src_nom = $src ? (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? '') : '';
     $livreur = trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? ''));
 
+    // Rien ne sort sans l'accord d'un N+1 de l'Administration — contrôlé ici,
+    // au débit, et pas seulement par le bouton grisé de l'écran.
+    if (!cflux_enlevement_autorise($cmd))
+        throw new Exception("L'enlèvement n'est pas encore autorisé par un N+1 de l'Administration : attendez son accord.");
     // Sous condition du statut : de deux clics, un seul débite.
-    $maj = db_query("UPDATE commandes SET statut='en_cours_livraison', livraison_par=?, livraison_at=NOW() WHERE id=? AND statut='prete_enlevement'",
+    $maj = db_query("UPDATE commandes SET statut='en_cours_livraison', livraison_par=?, livraison_at=NOW() WHERE id=? AND statut='prete_enlevement'"
+        . (cflux_autorisation_active() ? ' AND enlevement_autorise_at IS NOT NULL' : ''),
         [$user['id'], $cmd_id]);
     if ($maj->rowCount() !== 1) throw new Exception('Cette commande vient déjà d\'être récupérée, ou n\'est plus prête.');
 

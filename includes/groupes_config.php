@@ -103,7 +103,7 @@ function _groupes_def(): array {
                  'perm'=>['tracabilite_endommagements','can_read']],
                 ['label'=>'Commandes', 'icon'=>'ph-shopping-cart',
                  'url'=>'pages/commandes.php','active_keys'=>['commandes'],
-                 'perm'=>['commandes','can_read'], 'ou_fonction'=>FONCTION_MAGASIN],
+                 'perm'=>['commandes','can_read'], 'ou_fonction'=>FONCTION_MAGASIN, 'ou_n1_administration'=>true],
                 ['label'=>'Archives des BL', 'icon'=>'ph-archive',
                  'url'=>'pages/commandes_bl.php','active_keys'=>['commandes_bl'],
                  'perm'=>['commandes','can_read'], 'ou_fonction'=>FONCTION_MAGASIN,
@@ -420,7 +420,7 @@ function _groupes_def(): array {
                 ['label'=>'Commandes', 'icon'=>'ph-shopping-cart',
                  'url'=>'pages/commandes.php','active_keys'=>['commandes'],
                  'perm'=>['commandes','can_read'], 'recette_only'=>true, 'ou_magasin_hors_groupes'=>true,
-                 'ou_fonction'=>FONCTION_MAGASIN],
+                 'ou_fonction'=>FONCTION_MAGASIN, 'ou_n1_administration'=>true],
                 ['label'=>"File d'attente équipements", 'icon'=>'ph-desktop-tower',
                  'url'=>'pages/achats/equipements_attente.php','active_keys'=>['achats_equipements_attente'],
                  'perm'=>['achats_suivi','can_read'], 'ou_n1'=>true],
@@ -582,6 +582,17 @@ function get_groupe_def(string $slug): ?array {
     return $def[$slug] ?? null;
 }
 
+// ── N+1 du département Administration (user_departements.is_n1) : il
+//    autorise l'enlèvement des commandes (cf. includes/commande_flux.php).
+function nav_n1_administration(array $user): bool {
+    static $memo = [];
+    return $memo[(int)$user['id']] ??= db_colonne_existe('commandes', 'enlevement_autorise_at') && (bool) db_fetch_value(
+        "SELECT COUNT(*) FROM user_departements ud JOIN departements d ON d.id = ud.departement_id
+          WHERE ud.user_id = ? AND ud.is_n1 = 1 AND d.code = 'ADMINISTRATION' AND d.actif = 1",
+        [(int)$user['id']]
+    );
+}
+
 // ── Retourne les nav items d'un groupe, filtrés par permissions ET rôle
 function get_groupe_nav_items(string $slug): array {
     $def  = get_groupe_def($slug);
@@ -612,6 +623,12 @@ function get_groupe_nav_items(string $slug): array {
             }
             // Bypass fonction (option Acheteur / Magasin de la matrice) —
             // réplique droit_fonction() du gate réel de la page.
+            // Bypass N+1 de l'Administration — réplique cflux_peut_autoriser()
+            // (includes/commande_flux.php) : il autorise l'enlèvement des
+            // commandes sans porter le droit du module.
+            if (!$autorise && !empty($item['ou_n1_administration']) && $user) {
+                $autorise = nav_n1_administration($user);
+            }
             if (!$autorise && !empty($item['ou_fonction']) && $user) {
                 $autorise = droit_fonction($item['ou_fonction'], $user);
             }
@@ -664,7 +681,8 @@ function get_groupe_nav_items(string $slug): array {
         // au magasin), l'entrée apparaît dans Achats.
         if (!empty($item['recette_only']) && !(defined('RECETTE_ACHATS') && RECETTE_ACHATS)) {
             $hors_groupes = !in_array('STOCK', get_groupes_pour_role($role), true);
-            if (!(!empty($item['ou_magasin_hors_groupes']) && $hors_groupes && $user && droit_fonction(FONCTION_MAGASIN, $user))) continue;
+            if (!(!empty($item['ou_magasin_hors_groupes']) && $hors_groupes && $user
+                  && (droit_fonction(FONCTION_MAGASIN, $user) || (!empty($item['ou_n1_administration']) && nav_n1_administration($user))))) continue;
         }
         $items[] = $item;
     }

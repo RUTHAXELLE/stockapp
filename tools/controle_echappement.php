@@ -27,7 +27,8 @@
 const ECHAPPEMENT_EXCEPTIONS = [
     'pages/operations/point_journalier.php' => ['${g.unite} ${i+1} sur ${nb}'],
     // Suite de l'affectation detail-site.textContent = … sur plusieurs lignes.
-    'pages/commandes.php' => ['` ← fourni par ${cmd.site_source_nom} (sortie diverse', '` · Livreur : ${cmd.livreur_nom}`'],
+    'pages/commandes.php' => ['` ← fourni par ${cmd.site_source_nom} (sortie diverse', '` · Livreur : ${cmd.livreur_nom}`',
+                              '` · Enlèvement autorisé par ${cmd.autorise_nom}', '` · Enlèvement refusé par ${cmd.refuse_nom}'],
 ];
 
 // Champs qui contiennent une saisie.

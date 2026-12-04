@@ -115,7 +115,8 @@ FICHIERS="stockapp.sql demandes_internes_mysql.sql agents_mysql.sql achats_mysql
  migration_commandes_inter_site_mysql.sql
  migration_commandes_preparation_livreur_mysql.sql
  migration_rapport_info_endommage_mysql.sql
- migration_point_elements_modif_mysql.sql"
+ migration_point_elements_modif_mysql.sql
+ migration_commandes_autorisation_enlevement_mysql.sql"
 
 echo "==> Installation du schéma dans $DB_NAME@$DB_HOST"
 for f in $FICHIERS; do
