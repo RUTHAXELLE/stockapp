@@ -8,6 +8,9 @@
 //    php cron/check_alerts.php          → toutes les vérifications
 //    php cron/check_alerts.php bobines  → uniquement auto-termination
 // ============================================================
+// Script de ligne de commande uniquement : sans cette garde, php -S (Dockerfile)
+// l'exécute à la simple ouverture de https://<hôte>/cron/... dans un navigateur.
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 define('CLI_MODE', true);
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/notifications.php';
