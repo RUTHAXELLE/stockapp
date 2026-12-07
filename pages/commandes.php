@@ -3079,7 +3079,13 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <?php if($flux_ok && $cmd['statut']==='en_attente_livraison' && !$_a_accepter && (int)$cmd['nb_a_preparer'] > 0): ?>
             <div style="font-size:11.5px;margin-top:4px;color:<?= (int)$cmd['nb_prepares'] === (int)$cmd['nb_a_preparer'] ? '#15803d' : '#b45309' ?>">Préparation : <?= (int)$cmd['nb_prepares'] ?> / <?= (int)$cmd['nb_a_preparer'] ?> ligne<?= (int)$cmd['nb_a_preparer'] > 1 ? 's' : '' ?></div>
             <?php endif; ?>
-            <?php if($flux_ok && in_array($cmd['statut'], ['prete_enlevement','en_cours_livraison','livree_site'], true)): ?>
+            <?php if($flux_ok && $cmd['statut']==='en_cours_livraison' && empty($cmd['livreur_id'])): ?>
+            <?php /* Expédiée par l'ancien circuit (avant le livreur, 06/12/2026) :
+                     pas de livreur à désigner, le site la réceptionne directement
+                     (action receptionner). « Livreur à désigner » faisait croire
+                     qu'il en fallait un. */ ?>
+            <div style="font-size:11.5px;margin-top:4px;color:#334155;font-weight:600" title="Expédiée avant la mise en place du livreur : le site la réceptionne directement.">Expédiée sans livreur (ancien circuit) · réception directe par le site</div>
+            <?php elseif($flux_ok && in_array($cmd['statut'], ['prete_enlevement','en_cours_livraison','livree_site'], true)): ?>
             <div style="font-size:11.5px;margin-top:4px;color:<?= $cmd['livreur_nom'] ? '#334155' : '#b45309' ?>;font-weight:600"><?= $cmd['livreur_nom'] ? 'Livreur : ' . h($cmd['livreur_nom']) : 'Livreur à désigner' ?></div>
             <?php endif; ?>
             <?php if($autor_actif && $cmd['statut']==='prete_enlevement' && $cmd['livreur_id']): ?>

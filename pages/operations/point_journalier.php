@@ -343,14 +343,19 @@ function _pj_libelles_elements(?string $cles): array {
 // qu'il n'est pas validé. $sauf_id : le point lui-même, qu'il doit pouvoir
 // corriger et renvoyer. Le motif reste sur le point après la correction
 // (jamais effacé) : c'est lui qui signale le point à corriger.
+// Si $sauf_id est lui-même sous demande de modification, rien ne le bloque :
+// avec deux points à corriger, chacun bloquait la correction de l'autre
+// (06/12/2026). Seul un nouveau point reste bloqué.
 function _pj_point_a_corriger(int $site_id, int $sauf_id = 0): ?array {
     if (!$site_id) return null;
+    $cond = "statut<>'valide' AND (statut='rejete' OR (motif_rejet IS NOT NULL AND motif_rejet<>''))";
+    if ($sauf_id && db_fetch_value("SELECT 1 FROM op_points_journaliers WHERE id=? AND site_id=? AND $cond",
+                                   [$sauf_id, $site_id])) return null;
     return db_fetch_one(
         "SELECT id, date_point, type_point, statut, motif_rejet"
         . (_pj_elements_modif_ok() ? ", elements_modif" : "") . "
            FROM op_points_journaliers
-          WHERE site_id=? AND id<>? AND statut<>'valide'
-            AND (statut='rejete' OR (motif_rejet IS NOT NULL AND motif_rejet<>''))
+          WHERE site_id=? AND id<>? AND $cond
           ORDER BY date_point, id LIMIT 1",
         [$site_id, $sauf_id]
     );
@@ -530,13 +535,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (!$dt_pt || $dt_pt->format('Y-m-d') !== $date_point) json_response(false, 'Date invalide.');
         if ($date_point > date('Y-m-d')) json_response(false, 'Un point ne peut pas être daté dans le futur.');
 
+        // Point rouvert en modification : désigné par son id, pour que la
+        // date et le type puissent être corrigés. Retrouvé auparavant par
+        // site + date + type, un point saisi à la mauvaise date ne pouvait
+        // pas être déplacé : la nouvelle date créait un second point, et la
+        // demande de modification en cours le refusait (06/12/2026).
+        $pt_edit_id = (int)($_POST['point_id'] ?? 0);
+        if ($pt_edit_id) {
+            $pt_edit = db_fetch_one("SELECT id, site_id, date_point, type_point, statut FROM op_points_journaliers WHERE id=?",
+                                    [$pt_edit_id]);
+            if (!$pt_edit) json_response(false, 'Point introuvable.');
+            if ((int)$pt_edit['site_id'] !== $site_id) json_response(false, "Le site d'un point enregistré ne se modifie pas.");
+            if (!in_array($pt_edit['statut'], ['brouillon', 'rejete'], true))
+                json_response(false, "Ce point ne peut plus être modifié (statut : {$pt_edit['statut']}).");
+            if (($pt_edit['date_point'] !== $date_point || $pt_edit['type_point'] !== $type_point)
+                && db_fetch_value("SELECT 1 FROM op_points_journaliers WHERE site_id=? AND date_point=? AND type_point=? AND id<>?",
+                                  [$site_id, $date_point, $type_point, $pt_edit_id])) {
+                $types_lib = ['point_9h' => '9h', 'point_13h' => '13h', 'point_18h' => '18h'];
+                json_response(false, 'Un point ' . ($types_lib[$type_point] ?? $type_point) . ' existe déjà pour le '
+                    . date('d/m/Y', strtotime($date_point)) . ' sur ce site. Choisissez une autre date ou un autre type.');
+            }
+        }
+        $sql_pt_cible  = $pt_edit_id ? "id=?" : "site_id=? AND date_point=? AND type_point=?";
+        $args_pt_cible = $pt_edit_id ? [$pt_edit_id] : [$site_id, $date_point, $type_point];
+
         // ── Blocage coordinateur si écart non résolu par GSB
         if (($user['role_slug'] ?? '') === 'coordinateur_site') {
             // Point sous demande de modification, pas encore validé : seul ce
             // point-là peut être enregistré (c'est sa correction).
-            $id_meme = (int)db_fetch_value(
-                "SELECT id FROM op_points_journaliers WHERE site_id=? AND date_point=? AND type_point=?",
-                [$site_id, $date_point, $type_point]);
+            $id_meme = (int)db_fetch_value("SELECT id FROM op_points_journaliers WHERE $sql_pt_cible", $args_pt_cible);
             if ($pt_corr = _pj_point_a_corriger($site_id, $id_meme)) json_response(false, _pj_msg_point_a_corriger($pt_corr));
             // Commande livrée, pas encore réceptionnée : à faire en premier,
             // le chef de site peut la régler tout de suite.
@@ -573,8 +600,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $regle_18h = _pj_regle_18h();
         $existing_pre = db_fetch_one(
             "SELECT id, statut, rivets_gonflables, rivets_eclates" . ($regle_18h ? ", stock_deduit" : "") . "
-             FROM op_points_journaliers WHERE site_id=? AND date_point=? AND type_point=?",
-            [$site_id, $date_point, $type_point]
+             FROM op_points_journaliers WHERE $sql_pt_cible",
+            $args_pt_cible
         );
         // Un point soumis ou validé ne se réécrit pas en ressaisissant la
         // même date : seul un brouillon ou un point rejeté (à corriger) le peut.
@@ -629,13 +656,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         db_begin();
         try {
             // Insérer ou mettre à jour le point
-            $existing = db_fetch_one(
-                "SELECT id FROM op_points_journaliers WHERE site_id=? AND date_point=? AND type_point=?",
-                [$site_id, $date_point, $type_point]
-            );
+            $existing = db_fetch_one("SELECT id FROM op_points_journaliers WHERE $sql_pt_cible", $args_pt_cible);
 
             if ($existing) {
                 $point_id = $existing['id'];
+                db_query("UPDATE op_points_journaliers SET date_point=?, type_point=? WHERE id=?",
+                    [$date_point, $type_point, $point_id]);
                 db_query("UPDATE op_points_journaliers SET
                     nb_vp=?,nb_camion=?,nb_semi=?,nb_moto=?,
                     total_engins=?,total_plaques=?,moyenne_prod=?,
@@ -2904,6 +2930,7 @@ function onSansProdChange(){
     document.getElementById('p-sp-motif').value === 'autre' ? '' : 'none';
 }
 function openPointForm(){
+  editPointId = null;
   resetPointForm();
   document.getElementById('mPointTitre').textContent = 'Nouveau point journalier';
   document.getElementById('mPoint').classList.add('open');
@@ -3808,6 +3835,7 @@ function savePoint(){
 
   ap({
     action:'save_point', site_id,
+    point_id:    editPointId || 0,
     date_point:  document.getElementById('p-date').value,
     type_point:  document.getElementById('p-type').value,
     nb_vp:       document.getElementById('nb-VP').value,
@@ -3864,6 +3892,9 @@ function savePoint(){
 // superviseur qui ne fait que consulter, la variable n'existait pas et le
 // bouton levait une erreur sans rien ouvrir.
 var currentPointId = null;
+// Point ouvert par editPoint() : envoyé à l'enregistrement pour que la date
+// et le type puissent être corrigés. Remis à null pour un nouveau point.
+var editPointId = null;
 async function viewPoint(id){
   currentPointId = id;
   document.getElementById('mDetail').classList.add('open');
@@ -4100,6 +4131,7 @@ async function editPoint(id){
   if(!d.success){ alert('Erreur de chargement'); return; }
   const p = d.data.point;
   currentPointId = id;
+  editPointId = id;
   document.getElementById('mPointTitre').textContent = p.statut === 'rejete'
     ? 'Corriger le point (modification demandée)' : 'Modifier le point journalier';
   // Champs généraux
