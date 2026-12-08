@@ -434,6 +434,18 @@ function _pj_site_autorise(int $site_id): bool {
     return true;
 }
 
+// Corriger, renvoyer ou valider un point : son auteur, ou un coordinateur du
+// même site. Réservé jusqu'ici à l'auteur seul : quand le coordinateur d'un
+// site change (ou qu'un collègue a saisi le point), le point à corriger
+// bloquait le site sans que le coordinateur en place puisse le renvoyer
+// (« Accès refusé », SOCIDA 07/12/2026).
+function _pj_peut_agir_sur_point(array $point): bool {
+    $u = current_user();
+    if ((int)($point['created_by'] ?? 0) === (int)($u['id'] ?? -1)) return true;
+    return ($u['role_slug'] ?? '') === 'coordinateur_site'
+        && _pj_site_autorise((int)($point['site_id'] ?? 0));
+}
+
 // ── AJAX
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     header('Content-Type: application/json');
@@ -1108,7 +1120,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $point_id = (int)($_POST['point_id'] ?? 0);
         $point = db_fetch_one("SELECT * FROM op_points_journaliers WHERE id=?", [$point_id]);
         if (!$point) json_response(false, 'Point introuvable.');
-        if (($point['created_by'] ?? 0) != $user['id']) json_response(false, 'Accès refusé.');
+        if (!_pj_peut_agir_sur_point($point)) json_response(false, "Accès refusé : ce point n'est pas sur votre site.");
         if ($point['statut'] !== 'brouillon') json_response(false, 'Ce point ne peut plus être modifié.');
         // Le point 18h se soumet au superviseur, il ne s'autovalide pas :
         // l'écran ne propose ce bouton que pour 9h/13h, le serveur ne le
@@ -1135,7 +1147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $point_id = (int)($_POST['point_id'] ?? 0);
         $point = db_fetch_one("SELECT * FROM op_points_journaliers WHERE id=?", [$point_id]);
         if (!$point) json_response(false, 'Point introuvable.');
-        if (($point['created_by'] ?? 0) != $user['id']) json_response(false, 'Accès refusé.');
+        if (!_pj_peut_agir_sur_point($point)) json_response(false, "Accès refusé : ce point n'est pas sur votre site.");
         if ($point['statut'] !== 'brouillon') json_response(false, 'Ce point a déjà été soumis.');
         if (($point['type_point'] ?? '') !== 'point_18h') json_response(false, 'Seul le point 18h peut être soumis au superviseur.');
         if ($manque = _pj_elements_manquants($point)) json_response(false, _pj_msg_manquants($manque));
@@ -2290,16 +2302,19 @@ foreach($points as $p):
         if ($manque_liste): ?>
         <span style="font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:6px;padding:3px 7px" title="À saisir avant de soumettre/valider">⚠️ <?= h(implode(', ', $manque_liste)) ?> manquant(s)</span>
       <?php endif; ?>
-      <?php if($p['statut']==='brouillon' && ($p['agent_id']??0)==$user['id']): ?>
+      <?php $pj_agit = _pj_peut_agir_sur_point(['created_by' => $p['agent_id'] ?? 0, 'site_id' => $p['site_id'] ?? 0]); ?>
+      <?php if($p['statut']==='brouillon' && $pj_agit): ?>
         <?php if(($p['type_point']??'')==='point_18h'): ?>
         <button class="btn btn-primary btn-sm" onclick="soumettrePoint(<?= $p['id'] ?>)" title="Soumettre"><i class="ph ph-upload-simple" aria-hidden="true"></i></button>
         <?php else: ?>
         <button class="btn btn-success btn-sm" onclick="validerPointCoord(<?= $p['id'] ?>)" title="Valider"><i class="ph ph-check-circle" aria-hidden="true"></i></button>
         <?php endif; ?>
         <button class="btn btn-secondary btn-sm" onclick="editPoint(<?= $p['id'] ?>)" title="Modifier" style="background:#e8f4f9;color:var(--blue)"><i class="ph ph-pencil-simple" aria-hidden="true"></i></button>
+        <?php if(($p['agent_id']??0)==$user['id'] && trim((string)($p['motif_rejet']??''))===''): ?>
         <button class="btn btn-sm" onclick="supprimerBrouillon(<?= $p['id'] ?>)" title="Supprimer le brouillon" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5"><i class="ph ph-trash" aria-hidden="true"></i></button>
+        <?php endif; ?>
       <?php endif; ?>
-      <?php if($p['statut']==='rejete' && ($p['agent_id']??0)==$user['id']): ?>
+      <?php if($p['statut']==='rejete' && $pj_agit): ?>
         <!-- Modification demandée par le superviseur : le coordinateur corrige
              (l'enregistrement repasse le point en brouillon), puis le renvoie. -->
         <button class="btn btn-sm" onclick="editPoint(<?= $p['id'] ?>)" title="Corriger le point" style="background:#e8f4f9;color:var(--blue);border:1px solid #bfdbfe"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Corriger</button>
