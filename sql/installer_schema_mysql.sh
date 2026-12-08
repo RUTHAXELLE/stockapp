@@ -116,7 +116,8 @@ FICHIERS="stockapp.sql demandes_internes_mysql.sql agents_mysql.sql achats_mysql
  migration_commandes_preparation_livreur_mysql.sql
  migration_rapport_info_endommage_mysql.sql
  migration_point_elements_modif_mysql.sql
- migration_commandes_autorisation_enlevement_mysql.sql"
+ migration_commandes_autorisation_enlevement_mysql.sql
+ migration_app_parametres_mysql.sql"
 
 echo "==> Installation du schéma dans $DB_NAME@$DB_HOST"
 for f in $FICHIERS; do
@@ -152,6 +153,7 @@ verif "comparaison OptoPlate : désactivations, index par consommable, justifica
 verif "équipements : utilisateur (agent de l'annuaire), clé étrangère et index" "SELECT (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'equipements' AND column_name = 'agent_id') = 1 AND (SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = 'equipements' AND constraint_name = 'fk_equipements_agent') = 1 AND (SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'equipements' AND index_name = 'idx_equipements_agent') >= 1"
 verif "sites : point généré depuis OptoPlate (point_auto_depuis)" "SELECT COUNT(*) = 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sites' AND column_name = 'point_auto_depuis'"
 verif "droit Vue exécutive (PDG) pour chaque rôle" "SELECT COUNT(*) = (SELECT COUNT(*) FROM roles) FROM permissions WHERE module = 'pdg_overview'"
+verif "réglages de l'application (étape livreur des commandes)" "SELECT COUNT(*) = 1 FROM app_parametres WHERE cle = 'commandes_livreur'"
 [ "$ECHEC" = "0" ] && echo "==> Schéma complet." || { echo "==> Schéma INCOMPLET : ne pas continuer."; exit 1; }
 
 if [ "$AVEC_DEMO" = "1" ]; then
@@ -165,7 +167,8 @@ fi
 GARDER=" roles permissions op_types_bobines op_types_vehicule op_types_pmma
  sites nomenclatures configurations_site defauts_affichage
  di_etapes di_plateformes di_roles di_types
- achat_paliers achat_parametres achat_types departements familles_achat lignes_budgetaires "
+ achat_paliers achat_parametres achat_types departements familles_achat lignes_budgetaires
+ app_parametres "
 est_gardee() { local g; for g in $GARDER; do [ "$g" = "$1" ] && return 0; done; return 1; }
 
 echo "==> Base vide : suppression des données de démonstration"
@@ -175,7 +178,7 @@ for t in $("${MYSQL[@]}" -N -e "SELECT table_name FROM information_schema.tables
     VIDER="$VIDER TRUNCATE TABLE \`$t\`;"
 done
 # Les référentiels gardés ne doivent plus désigner de comptes de test.
-VIDER="$VIDER UPDATE sites SET responsable_id = NULL; UPDATE achat_parametres SET modifie_par = NULL; SET FOREIGN_KEY_CHECKS=1;"
+VIDER="$VIDER UPDATE sites SET responsable_id = NULL; UPDATE achat_parametres SET modifie_par = NULL; UPDATE app_parametres SET modifie_par = NULL; SET FOREIGN_KEY_CHECKS=1;"
 if ! sortie=$("${MYSQL[@]}" -e "$VIDER" 2>&1); then echo "ERREUR pendant la suppression :"; echo "$sortie" | grep ERROR; exit 1; fi
 
 echo "==> Vérifications de la base vide"

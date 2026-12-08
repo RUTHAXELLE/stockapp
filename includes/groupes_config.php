@@ -479,6 +479,9 @@ function _groupes_def(): array {
                  'url'=>'pages/admin/sites.php','active_keys'=>['sites']],
                 ['label'=>'Départements',  'icon'=>'ph-tree-structure',
                  'url'=>'pages/admin/departements.php','active_keys'=>['departements']],
+                ['label'=>'Réglages',      'icon'=>'ph-gear-six',
+                 'url'=>'pages/admin/reglages.php','active_keys'=>['reglages'],
+                 'roles_only'=>['admin','superadmin']],
             ],
         ],
     ];
@@ -649,6 +652,8 @@ function get_groupe_nav_items(string $slug): array {
         }
         // Item réservé à une fonction (option Acheteur / Magasin de la matrice).
         if (!empty($item['fonction']) && !($user && droit_fonction($item['fonction'], $user))) continue;
+        // Item réservé à certains rôles (liste blanche), ex. Réglages.
+        if (!empty($item['roles_only']) && !in_array($role, (array)$item['roles_only'], true)) continue;
         // Filtre rôles exclus (blacklist)
         if (!empty($item['roles_exclude']) && in_array($role, $item['roles_exclude'])) continue;
         // Tableau de bord sans aucun bloc pour ce rôle (ex. un rôle limité aux

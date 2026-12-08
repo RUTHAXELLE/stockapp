@@ -22,6 +22,7 @@ require_once __DIR__ . '/reception_commande.php';
 require_once __DIR__ . '/commande_inter_site.php';
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/audit.php';
+require_once __DIR__ . '/app_parametres.php';
 
 const CFLUX_ROLE_ENTREPOT = 'magasinier_entrepot';
 const CFLUX_ROLE_LIVREUR  = 'livreur';
@@ -57,6 +58,19 @@ function cflux_prevenir_blocage(array $cmd, array $livreur, string $raison): voi
 function cflux_actif(): bool {
     static $a = null;
     return $a ??= db_colonne_existe('commande_lignes', 'prepare_at') && db_colonne_existe('commandes', 'livreur_id');
+}
+
+/**
+ * Étape livreur en service ? Réglage « commandes_livreur » (Administration →
+ * Réglages). En attente (0) : la commande prête est expédiée par le
+ * gestionnaire de stock, après l'accord du N+1 de l'Administration, et le
+ * site la réceptionne directement (comme une commande de l'ancien circuit,
+ * livreur_id NULL). Les commandes déjà confiées à un livreur restent
+ * traitables : le gestionnaire expédie celles pas encore récupérées, le site
+ * réceptionne celles en route.
+ */
+function cflux_livreur_actif(): bool {
+    return cflux_actif() && app_param('commandes_livreur') !== '0';
 }
 
 /** Utilisateurs actifs d'un rôle, éventuellement rattachés à un site. */
@@ -143,9 +157,16 @@ function cflux_verifier_prete(int $cmd_id): bool {
     if ($maj->rowCount() !== 1) return false;
     $src = (int)($cmd['site_source_id'] ?? 0);
     $ou  = $src ? ' chez ' . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? 'le site fournisseur') : '';
+    $livreur = cflux_livreur_actif();
+    $autor   = !$livreur && cflux_autorisation_active();
     foreach (users_fonction(FONCTION_MAGASIN) as $uid)
         notif_create('info', "🚚 Commande {$cmd['numero_commande']} prête à enlever$ou",
-            "Toutes les lignes sont préparées : désignez le livreur.", (int)$uid, '/pages/commandes.php');
+            $livreur ? "Toutes les lignes sont préparées : désignez le livreur."
+                     : ($autor ? "Toutes les lignes sont préparées : expédiez-la dès que l'Administration aura autorisé l'enlèvement (vous serez prévenu)."
+                               : "Toutes les lignes sont préparées : vous pouvez l'expédier."),
+            (int)$uid, '/pages/commandes.php');
+    // Sans livreur, l'accord est demandé dès que la commande est prête.
+    if ($autor) cflux_demander_autorisation_expedition($cmd);
     return true;
 }
 
@@ -245,10 +266,15 @@ function cflux_peut_autoriser(array $user): bool {
     return cflux_autorisation_active() && in_array((int)($user['id'] ?? 0), cflux_autorisateurs(), true);
 }
 
-/** Commande prête, livreur désigné, en attente de l'accord. */
+/** Commande prête, livreur désigné (ou étape livreur en attente), en attente de l'accord. */
 function cflux_attend_autorisation(array $cmd): bool {
     return cflux_autorisation_active() && ($cmd['statut'] ?? '') === 'prete_enlevement'
-        && !empty($cmd['livreur_id']) && empty($cmd['enlevement_autorise_at']);
+        && (!empty($cmd['livreur_id']) || !cflux_livreur_actif()) && empty($cmd['enlevement_autorise_at']);
+}
+
+/** SQL : commande prête soumise à l'accord (livreur désigné, ou étape livreur en attente). */
+function cflux_sql_a_autoriser(string $c = 'c'): string {
+    return "$c.statut='prete_enlevement'" . (cflux_livreur_actif() ? " AND $c.livreur_id IS NOT NULL" : '');
 }
 
 /** L'enlèvement peut-il avoir lieu ? (accord donné, ou étape absente de la base) */
@@ -273,8 +299,25 @@ function cflux_refus_autorisateur(array $cmd, array $user): ?string {
     if ((int)($cmd['livreur_id'] ?? 0) === $uid)
         return "Vous êtes le livreur de cette commande : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
     if ((int)($cmd['enlevement_demande_par'] ?? 0) === $uid)
-        return "Vous avez désigné le livreur de cette commande : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
+        return (!empty($cmd['livreur_id']) ? "Vous avez désigné le livreur de cette commande" : "Vous avez demandé l'autorisation de cette commande")
+             . " : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
     return null;
+}
+
+/**
+ * Étape livreur en attente : demande l'accord aux autorisateurs pour une
+ * commande prête que le gestionnaire de stock expédiera (sauf à $sauf :
+ * celui qui redemande l'accord). Appelée au passage à « prête », à la mise
+ * en attente du livreur (commandes déjà prêtes) et après un refus corrigé.
+ */
+function cflux_demander_autorisation_expedition(array $cmd, array $sauf = []): void {
+    $dest = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$cmd['site_id']]) ?? '';
+    $src  = (int)($cmd['site_source_id'] ?? 0);
+    $ou   = $src ? ' (sortie diverse fournie par ' . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? 'un autre site') . ')' : '';
+    foreach (array_diff(cflux_autorisateurs(), array_map('intval', $sauf)) as $uid)
+        notif_create('info', "🔐 Commande {$cmd['numero_commande']} : enlèvement à autoriser",
+            "La commande est prête à partir pour $dest$ou. Autorisez l'enlèvement (ou refusez-le) depuis la page Commandes : le gestionnaire de stock l'expédiera ensuite.",
+            $uid, '/pages/commandes.php?statut=a_autoriser');
 }
 
 /** Demande l'accord aux autorisateurs (livreur tout juste désigné), sauf au
@@ -292,11 +335,15 @@ function cflux_demander_autorisation(array $cmd, string $livreur_nom, string $de
  * ouvre le bon de distribution, passe la commande « En livraison ».
  * Transaction de l'appelant. Renvoie le message à afficher.
  */
-function cflux_enlever(array $cmd, array $user): string {
+function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): string {
     $cmd_id = (int)$cmd['id'];
     $src    = (int)($cmd['site_source_id'] ?? 0);
     $src_nom = $src ? (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? '') : '';
     $livreur = trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? ''));
+    // Étape livreur en attente : le gestionnaire de stock expédie lui-même
+    // ($transporteur : chauffeur ou transporteur indiqué, '' si aucun).
+    $expedition = $transporteur !== null;
+    $verbe      = $expedition ? 'Expédiée' : 'Récupérée';
 
     // Rien ne sort sans l'accord d'un N+1 de l'Administration — contrôlé ici,
     // au débit, et pas seulement par le bouton grisé de l'écran.
@@ -311,7 +358,7 @@ function cflux_enlever(array $cmd, array $user): string {
     $num_dist = 'DS-' . $cmd['numero_commande'];
     db_query("INSERT INTO distributions_site (numero_distribution,commande_id,site_id,date_distribution,statut,notes,created_by,expedie_at)
               VALUES (?,?,?,?,'en_cours_livraison',?,?,NOW())",
-        [$num_dist, $cmd_id, $cmd['site_id'], date('Y-m-d'), "Récupérée par $livreur", $user['id']]);
+        [$num_dist, $cmd_id, $cmd['site_id'], date('Y-m-d'), "$verbe par $livreur" . ($expedition && $transporteur !== '' ? " — transporteur : $transporteur" : ''), $user['id']]);
     $dist_id = (int)db_last_id();
 
     $depots = [];
@@ -357,18 +404,30 @@ function cflux_enlever(array $cmd, array $user): string {
             $st = (int)db_fetch_value("SELECT stock_systeme FROM op_bobines WHERE id=?", [$_b['id']]);
             db_query("INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,created_by) VALUES (?,?,?,?,?,?,?)",
                 [$_b['id'], 'transfert', 0, $st, $st,
-                 "Récupérée par $livreur " . ($src ? "chez $src_nom " : '') . "— commande {$cmd['numero_commande']} (en attente de réception)", $user['id']]);
+                 "$verbe par $livreur " . ($src ? "chez $src_nom " : '') . "— commande {$cmd['numero_commande']} (en attente de réception)", $user['id']]);
             if (db_colonne_existe('commande_ligne_bobines', 'films_expedies'))
                 db_query("UPDATE commande_ligne_bobines SET films_expedies=? WHERE commande_id=? AND bobine_id=? AND statut='assigne'",
                     [$src ? (int)db_fetch_value("SELECT films_restants FROM op_bobines WHERE id=?", [$_b['id']]) : $st, $cmd_id, $_b['id']]);
         }
     }
     db_query("UPDATE commandes SET depot_source_id=?, chauffeur=? WHERE id=?",
-        [$src ?: (count($depots) === 1 ? array_key_first($depots) : null), $livreur, $cmd_id]);
+        [$src ?: (count($depots) === 1 ? array_key_first($depots) : null), $expedition ? ($transporteur !== '' ? $transporteur : null) : $livreur, $cmd_id]);
 
+    // Sans livreur, le site fournisseur d'une sortie diverse apprend ici qui
+    // vient chercher la marchandise (avec livreur, il l'apprenait à la
+    // désignation et à l'accord).
+    if ($expedition && $src)
+        foreach (cis_coordinateurs($src) as $uid)
+            notif_create('info', "🚚 Sortie diverse {$cmd['numero_commande']} : enlèvement",
+                "Le chauffeur $transporteur vient récupérer la marchandise (expédition enregistrée par $livreur). Remettez-la-lui et signez le bon de livraison.",
+                $uid, '/pages/commandes.php');
     foreach (cis_coordinateurs((int)$cmd['site_id']) as $uid)
         notif_create('info', "🚚 Commande {$cmd['numero_commande']} en route",
-            "$livreur a récupéré votre commande et l'achemine. Vous la réceptionnerez à son arrivée.", $uid, '/pages/commandes.php');
-    audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, "Commande récupérée par le livreur $livreur — bon $num_dist" . ($src ? " — chez $src_nom" : ''));
-    return 'Commande récupérée : vous pouvez l\'acheminer. Le site est prévenu.';
+            $expedition
+                ? "$livreur a expédié votre commande" . ($transporteur !== '' ? " (transporteur : $transporteur)" : '') . ". Réceptionnez-la à son arrivée, avec le bon de livraison signé."
+                : "$livreur a récupéré votre commande et l'achemine. Vous la réceptionnerez à son arrivée.", $uid, '/pages/commandes.php');
+    audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, ($expedition ? "Commande expédiée par $livreur (étape livreur en attente)" : "Commande récupérée par le livreur $livreur")
+        . " — bon $num_dist" . ($src ? " — chez $src_nom" : ''));
+    return $expedition ? 'Commande expédiée : le site est prévenu et la réceptionnera à son arrivée.'
+                       : 'Commande récupérée : vous pouvez l\'acheminer. Le site est prévenu.';
 }
