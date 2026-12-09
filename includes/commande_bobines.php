@@ -5,9 +5,10 @@
 //  ligne « bobine » — fusion de « Commande bobines » (24/10/2026, option B) :
 //   1. le coordinateur commande N bobines d'un TYPE, avec ses autres articles ;
 //   2. le superviseur valide la ligne ;
-//   3. le GSB choisit les bobines précises (en stock à l'entrepôt, entamées
-//      ou non) — la somme de leurs quantités système doit égaler la quantité
-//      demandée (cmdbob_controle) ; elles restent à l'entrepôt, réservées par
+//   3. le GSB choisit les bobines précises (en stock au dépôt de la ligne,
+//      entrepôt ou magasin, entamées ou non) — la somme de leurs quantités
+//      système doit égaler la quantité demandée (cmdbob_controle) ; elles
+//      restent au dépôt, réservées par
 //      la ligne (commande_ligne_bobines) ;
 //   4. le gestionnaire stock expédie la commande (impossible avant l'étape 3) ;
 //   5. à la réception, les bobines passent au site, EN STOCK — elles passent
@@ -18,7 +19,7 @@
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/referentiels.php';
 
-/** Types de ligne servis par des rouleaux précis choisis à l'entrepôt : bobines (A-D) et vignettes (TL, WSL). */
+/** Types de ligne servis par des rouleaux précis choisis au dépôt (entrepôt ou magasin) : bobines (A-D) et vignettes (TL, WSL). */
 const CMDBOB_TYPES = ['bobine', 'vignette'];
 const CMDBOB_TYPES_SQL = "('bobine','vignette')";
 
@@ -42,6 +43,37 @@ function cmdbob_actif(): bool {
 
 function cmdbob_entrepot_id(): int {
     return (int)(db_fetch_value("SELECT id FROM sites WHERE type='entrepot' LIMIT 1") ?? 0);
+}
+
+/**
+ * Dépôt d'où partent les rouleaux d'une ligne (hors sortie diverse) : celui
+ * choisi par le gestionnaire (entrepôt ou magasin), l'entrepôt à défaut.
+ */
+function cmdbob_depot_ligne(array $l): int {
+    return !empty($l['depot_source_id']) ? (int)$l['depot_source_id'] : cmdbob_entrepot_id();
+}
+
+/** Condition SQL : la bobine (alias $a) est au dépôt — une bobine sans site est à l'entrepôt. */
+function cmdbob_sql_au_depot(string $a, int $depot_id): string {
+    return $depot_id === cmdbob_entrepot_id() ? "($a.site_id IS NULL OR $a.site_id = $depot_id)" : "$a.site_id = $depot_id";
+}
+
+/**
+ * Stock de rouleaux libres du type de la ligne au dépôt, dans l'unité de la
+ * ligne : nombre de rouleaux (unité BOBINE) ou films / vignettes.
+ */
+function cmdbob_stock_depot(array $l, int $depot_id): int {
+    $code = cmdbob_type_code((int)($l['article_id'] ?? 0));
+    if ($code === null || !$depot_id) return 0;
+    return (int)db_fetch_value(
+        "SELECT " . (cmdbob_en_bobines($l) ? "COUNT(*)" : "COALESCE(SUM(b.stock_systeme),0)") . " FROM op_bobines b
+         WHERE b.type_code=? AND b.statut='en_stock' AND " . cmdbob_sql_au_depot('b', $depot_id) . " AND " . cmdbob_sql_libre('b'), [$code]);
+}
+
+/** Bobines déjà choisies pour une ligne ? (son dépôt ne change plus sans refaire le choix) */
+function cmdbob_ligne_a_bobines(int $ligne_id): bool {
+    return cmdbob_actif() && (bool)db_fetch_value(
+        "SELECT 1 FROM commande_ligne_bobines WHERE commande_ligne_id=? AND statut='assigne' LIMIT 1", [$ligne_id]);
 }
 
 /** Code du type de bobine d'une ligne (commande_lignes.article_id = op_types_bobines.id). */

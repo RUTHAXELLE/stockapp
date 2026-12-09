@@ -100,12 +100,12 @@ function cflux_ligne_a_depot(array $l): bool {
 
 /**
  * Dépôt d'où part la ligne : le site fournisseur d'une sortie diverse ;
- * l'entrepôt pour les rouleaux (les bobines y sont) ; sinon le dépôt choisi
- * par le gestionnaire (commande_lignes.depot_source_id).
+ * sinon le dépôt choisi par le gestionnaire (commande_lignes.depot_source_id),
+ * l'entrepôt à défaut pour les rouleaux (commande validée sans répartition).
  */
 function cflux_depot_ligne(array $cmd, array $l): ?int {
     if (!empty($cmd['site_source_id'])) return (int)$cmd['site_source_id'];
-    if (cmdbob_est_rouleau($l['type_article'] ?? '')) return cmdbob_entrepot_id() ?: null;
+    if (cmdbob_est_rouleau($l['type_article'] ?? '')) return cmdbob_depot_ligne($l) ?: null;
     return !empty($l['depot_source_id']) ? (int)$l['depot_source_id'] : null;
 }
 
@@ -200,10 +200,9 @@ function cflux_repartition_defaut(int $cmd_id): void {
 
 /**
  * Condition SQL « une ligne de la commande (alias $c) est servie par ce
- * dépôt ». Les rouleaux d'une commande au dépôt partent toujours de
- * l'entrepôt, même sans depot_source_id (commande validée avant la
- * migration, sans répartition) : sinon le magasinier ne la voyait pas et
- * personne d'autre ne pouvait la préparer.
+ * dépôt ». Des rouleaux sans depot_source_id (commande validée avant la
+ * migration, sans répartition) partent de l'entrepôt : sinon le magasinier
+ * ne la voyait pas et personne d'autre ne pouvait la préparer.
  * Renvoie [sql, paramètres].
  */
 function cflux_sql_concerne_entrepot(string $c, int $site_id): array {
@@ -211,7 +210,7 @@ function cflux_sql_concerne_entrepot(string $c, int $site_id): array {
     // Rouleaux : seulement les lignes validées d'une commande validée (pas
     // celles en attente, rejetées ou annulées).
     if ($site_id && $site_id === cmdbob_entrepot_id())
-        $sql .= " OR (x.type_article IN " . CMDBOB_TYPES_SQL . " AND x.statut_ligne='valide' AND x.quantite > 0"
+        $sql .= " OR (x.depot_source_id IS NULL AND x.type_article IN " . CMDBOB_TYPES_SQL . " AND x.statut_ligne='valide' AND x.quantite > 0"
               . " AND $c.statut IN ('en_attente_livraison','prete_enlevement','en_cours_livraison','livree_site','recu','livre')"
               . (cis_actif() ? " AND $c.site_source_id IS NULL" : "") . ")";
     return [$sql . "))", [$site_id]];
@@ -222,6 +221,30 @@ function cflux_concerne_entrepot(int $cmd_id, int $site_id): bool {
     if (!$site_id) return false;
     [$w, $p] = cflux_sql_concerne_entrepot('c', $site_id);
     return (bool)db_fetch_value("SELECT COUNT(*) FROM commandes c WHERE c.id=? AND $w", array_merge([$cmd_id], $p));
+}
+
+// ── Réapprovisionnement d'un dépôt
+//    Le gestionnaire de stock demande à un site de production de céder du
+//    stock à l'entrepôt ou au magasin : c'est une sortie diverse sans
+//    commande d'origine, destinée à un dépôt. Elle suit le circuit de la
+//    sortie diverse (le site accepte et prépare, un N+1 de l'Administration
+//    autorise l'enlèvement) ; un dépôt n'ayant pas de coordinateur, c'est le
+//    gestionnaire de stock qui la réceptionne.
+
+/** La commande est-elle destinée à un dépôt (entrepôt, magasin) ? */
+function cflux_vers_depot(array $cmd): bool {
+    return !empty($cmd['site_id']) && cis_est_depot((int)$cmd['site_id']);
+}
+
+/** Réapprovisionnement : sortie diverse vers un dépôt, sans commande d'origine. */
+function cflux_est_reappro(array $cmd): bool {
+    return !empty($cmd['site_source_id']) && empty($cmd['commande_origine_id']) && cflux_vers_depot($cmd);
+}
+
+/** Qui réceptionne (et apprend que la commande arrive) : les coordinateurs du site, ou les gestionnaires de stock pour un dépôt. */
+function cflux_receptionnaires(array $cmd): array {
+    return cflux_vers_depot($cmd) ? array_map('intval', users_fonction(FONCTION_MAGASIN))
+                                  : cis_coordinateurs((int)$cmd['site_id']);
 }
 
 /** Prévient le livreur qu'une commande ne lui est plus confiée. */
@@ -301,6 +324,8 @@ function cflux_refus_autorisateur(array $cmd, array $user): ?string {
     if ((int)($cmd['enlevement_demande_par'] ?? 0) === $uid)
         return (!empty($cmd['livreur_id']) ? "Vous avez désigné le livreur de cette commande" : "Vous avez demandé l'autorisation de cette commande")
              . " : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
+    if ((int)($cmd['created_by'] ?? 0) === $uid && cflux_est_reappro($cmd))
+        return "Vous avez demandé ce réapprovisionnement : un autre N+1 de l'Administration doit autoriser l'enlèvement.";
     return null;
 }
 
@@ -362,19 +387,25 @@ function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): s
     $dist_id = (int)db_last_id();
 
     $depots = [];
+    $dep_rouleaux = [];   // ligne rouleau => dépôt où ses bobines doivent être
+    $feb = [];   // feb_ligne_id => [parti, commandé] : une ligne partagée entre dépôts compte pour sa somme
     foreach (db_fetch_all("SELECT * FROM commande_lignes WHERE commande_id=? ORDER BY id", [$cmd_id]) as $l) {
         $q = $l['statut_ligne'] === 'rejete' ? 0 : (int)($l['quantite_livree'] ?? 0);
         if ($l['statut_ligne'] === 'rejete')
             db_query("UPDATE commande_lignes SET quantite_livree=0, motif_ecart=COALESCE(motif_ecart, ?) WHERE id=?",
                 ['Ligne rejetée' . ($l['motif_rejet'] ? ' : ' . $l['motif_rejet'] : ''), (int)$l['id']]);
+        if (!empty($l['feb_ligne_id']) && $l['statut_ligne'] !== 'rejete') {
+            $feb[(int)$l['feb_ligne_id']][0] = ($feb[(int)$l['feb_ligne_id']][0] ?? 0) + $q;
+            $feb[(int)$l['feb_ligne_id']][1] = ($feb[(int)$l['feb_ligne_id']][1] ?? 0) + (int)$l['quantite'];
+        }
         if ($q <= 0) continue;
-        // Une ligne issue d'une FEB suit ce qui part réellement.
-        if (!empty($l['feb_ligne_id']) && $q !== (int)$l['quantite'])
-            db_query("UPDATE feb_lignes SET quantite=? WHERE id=?", [$q, (int)$l['feb_ligne_id']]);
         db_query("INSERT INTO distribution_lignes (distribution_id,article_id,commande_ligne_id,libelle,quantite_envoyee,unite,statut)
                   VALUES (?,?,?,?,?,?,'en_cours_livraison')",
             [$dist_id, $l['type_article'] === 'article' ? $l['article_id'] : null, (int)$l['id'], $l['libelle'], $q, $l['unite']]);
-        if (cmdbob_est_rouleau($l['type_article'])) continue;   // les rouleaux sont tracés plus bas
+        if (cmdbob_est_rouleau($l['type_article'])) {           // les rouleaux sont tracés plus bas
+            if (!$src && ($dep = cflux_depot_ligne($cmd, $l))) { $dep_rouleaux[(int)$l['id']] = $dep; $depots[$dep] = true; }
+            continue;
+        }
         $dep = cflux_depot_ligne($cmd, $l);
         if (!$dep || rcp_cle_stock($l) === null) continue;     // pas de stock suivi
         db_query("UPDATE commande_lignes SET depot_source_id=? WHERE id=?", [$dep, (int)$l['id']]);
@@ -388,8 +419,12 @@ function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): s
         $depots[$dep] = true;
     }
 
-    $entrepot = cmdbob_entrepot_id();
-    foreach (cmdbob_par_ligne($cmd_id) as $_bobs) {
+    // Une ligne issue d'une FEB suit ce qui part réellement.
+    foreach ($feb as $fid => [$parti, $cmde])
+        if ($parti > 0 && $parti !== $cmde) db_query("UPDATE feb_lignes SET quantite=? WHERE id=?", [$parti, $fid]);
+
+    foreach (cmdbob_par_ligne($cmd_id) as $_lid => $_bobs) {
+        $_dep = $dep_rouleaux[(int)$_lid] ?? cmdbob_entrepot_id();
         foreach ($_bobs as $_b) {
             // Choisie il y a peut-être plusieurs jours : encore là où on l'a prise ?
             if ($src && !db_fetch_value(
@@ -398,9 +433,9 @@ function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): s
                                        WHERE fu.bobine_id = b.id AND p.statut <> 'valide')", [$_b['id'], $src]))
                 throw new CfluxEnlevementBloque("Bobine {$_b['numero']} : plus disponible chez $src_nom (déplacée, ou saisie dans un point pas encore validé). Faites refaire le choix.");
             if (!$src && !db_fetch_value(
-                    "SELECT 1 FROM op_bobines b WHERE b.id=? AND b.statut='en_stock' AND (b.site_id IS NULL OR b.site_id=?)",
-                    [$_b['id'], $entrepot]))
-                throw new CfluxEnlevementBloque("Bobine {$_b['numero']} : plus en stock à l'entrepôt (déplacée ou sortie depuis le choix). Faites refaire le choix.");
+                    "SELECT 1 FROM op_bobines b WHERE b.id=? AND b.statut='en_stock' AND " . cmdbob_sql_au_depot('b', $_dep), [$_b['id']]))
+                throw new CfluxEnlevementBloque("Bobine {$_b['numero']} : plus en stock à " . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$_dep]) ?? 'son dépôt')
+                    . " (déplacée ou sortie depuis le choix). Faites refaire le choix.");
             $st = (int)db_fetch_value("SELECT stock_systeme FROM op_bobines WHERE id=?", [$_b['id']]);
             db_query("INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,created_by) VALUES (?,?,?,?,?,?,?)",
                 [$_b['id'], 'transfert', 0, $st, $st,
@@ -421,13 +456,17 @@ function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): s
             notif_create('info', "🚚 Sortie diverse {$cmd['numero_commande']} : enlèvement",
                 "Le chauffeur $transporteur vient récupérer la marchandise (expédition enregistrée par $livreur). Remettez-la-lui et signez le bon de livraison.",
                 $uid, '/pages/commandes.php');
-    foreach (cis_coordinateurs((int)$cmd['site_id']) as $uid)
+    // Réapprovisionnement d'un dépôt : les gestionnaires de stock le réceptionnent.
+    foreach (array_diff(cflux_receptionnaires($cmd), [(int)$user['id']]) as $uid)
         notif_create('info', "🚚 Commande {$cmd['numero_commande']} en route",
             $expedition
                 ? "$livreur a expédié votre commande" . ($transporteur !== '' ? " (transporteur : $transporteur)" : '') . ". Réceptionnez-la à son arrivée, avec le bon de livraison signé."
                 : "$livreur a récupéré votre commande et l'achemine. Vous la réceptionnerez à son arrivée.", $uid, '/pages/commandes.php');
     audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, ($expedition ? "Commande expédiée par $livreur (étape livreur en attente)" : "Commande récupérée par le livreur $livreur")
         . " — bon $num_dist" . ($src ? " — chez $src_nom" : ''));
+    if (cflux_vers_depot($cmd))
+        return $expedition ? 'Commande expédiée vers le dépôt : réceptionnez-la à son arrivée, avec le bon de livraison signé.'
+                           : 'Commande récupérée : vous pouvez l\'acheminer au dépôt. Le gestionnaire de stock la réceptionnera.';
     return $expedition ? 'Commande expédiée : le site est prévenu et la réceptionnera à son arrivée.'
                        : 'Commande récupérée : vous pouvez l\'acheminer. Le site est prévenu.';
 }

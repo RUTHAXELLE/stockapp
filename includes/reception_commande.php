@@ -91,7 +91,8 @@ function rcp_stock(array $l, int $site_id, bool $verrou = false): ?int {
  * Ajoute (q > 0) ou retire (q < 0) q, dans l'unité de la ligne, au stock
  * d'un site. $global : un article suit aussi articles.stock_global, le
  * stock des dépôts (débité à l'expédition, rendu à la remise en stock,
- * inchangé à la réception sur site).
+ * inchangé à la réception sur site, crédité à la réception d'un dépôt
+ * réapprovisionné par un site).
  */
 function rcp_mouvement(array $l, int $site_id, int $q, bool $global = false): void {
     $c = rcp_cle_stock($l);

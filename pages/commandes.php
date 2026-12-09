@@ -77,6 +77,8 @@ $sites_list    = db_fetch_all("SELECT id,nom FROM sites WHERE actif=1 ORDER BY n
 // choisis LIGNE PAR LIGNE à l'émission de la livraison, cf. action
 // 'emettre_livraison' : chaque quantité est débitée du dépôt d'où elle sort.
 $depots_list   = db_fetch_all("SELECT id,nom,type FROM sites WHERE type IN ('entrepot','magasin') AND actif=1 ORDER BY type, nom");
+// Réapprovisionnement d'un dépôt par un site (sortie diverse sans commande d'origine).
+$peut_reappro  = $cis_ok && ($is_gestionnaire || $est_admin) && $depots_list;
 // Types de ligne débités d'un dépôt choisi à l'expédition.
 const CMD_TYPES_DEPOT = ['article', 'pmma', 'rivet'];
 // Types de ligne acceptés à la création (ceux du formulaire, « autre » =
@@ -103,11 +105,19 @@ function cmd_visible(?array $cmd, int $site_force): bool {
                         || (int)($cmd['site_source_id'] ?? 0) === $site_force;
 }
 
+// Magasinier de l'entrepôt face à une ligne rouleau qui part d'un autre dépôt
+// (le magasin) : ce n'est pas à lui d'en choisir les bobines.
+function cmd_magasinier_hors_depot(array $cmd, array $l): bool {
+    global $is_magasinier, $user;
+    return $is_magasinier && empty($cmd['site_source_id']) && cmdbob_depot_ligne($l) !== (int)($user['site_id'] ?? 0);
+}
+
 // Qui choisit les bobines d'une commande : pour une commande inter-site, le
 // coordinateur du site fournisseur ou le GSB ; sinon le GSB ou le magasin.
 function cmd_peut_choisir_bob(array $cmd): bool {
     global $is_gsb, $is_coord, $site_force, $peut_choisir_bob, $is_magasinier, $user;
-    // Le magasinier de l'entrepôt choisit aussi les bobines (elles y sont).
+    // Le magasinier de l'entrepôt choisit aussi les bobines des lignes qui
+    // en partent (contrôlé ligne par ligne : cmd_magasinier_hors_depot).
     if ($is_magasinier && empty($cmd['site_source_id']))
         return (int)($user['site_id'] ?? 0) === cmdbob_entrepot_id();
     if (!empty($cmd['site_source_id']))
@@ -437,8 +447,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     }
 
     // ── 2d. GSB : choisir les bobines précises d'une ligne « bobine »
-    //      (includes/commande_bobines.php). Elles restent à l'entrepôt,
-    //      réservées, jusqu'à la réception par le site.
+    //      (includes/commande_bobines.php). Elles restent au dépôt de la
+    //      ligne (entrepôt ou magasin), réservées, jusqu'à la réception.
     if ($action === 'get_bobines_ligne') {
         if (!$peut_choisir_bob && !$is_coord && !$is_magasinier) json_response(false, 'Accès refusé.');
         if (!cmdbob_actif()) json_response(false, "Migration commande_ligne_bobines non jouée sur cette base.");
@@ -449,12 +459,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         // Lecture : qui choisit, et le magasin qui expédie.
         if (!$_cmd_l || !(cmd_peut_choisir_bob($_cmd_l) || $is_gestionnaire)) json_response(false, 'Accès refusé.');
         $_src = (int)($_cmd_l['site_source_id'] ?? 0);
+        $_dep = $_src ?: cmdbob_depot_ligne($l);
         $code = cmdbob_type_code((int)$l['article_id']);
         $dispo = $_src ? cis_bobines_cessibles($l, $_src) : db_fetch_all(
             "SELECT b.id, b.numero, b.stock_systeme, b.qte_initiale FROM op_bobines b
-             WHERE b.type_code=? AND b.statut='en_stock' AND (b.site_id IS NULL OR b.site_id=?)
+             WHERE b.type_code=? AND b.statut='en_stock' AND " . cmdbob_sql_au_depot('b', $_dep) . "
                AND " . cmdbob_sql_libre('b') . "
-             ORDER BY b.stock_systeme DESC, b.numero", [$code, cmdbob_entrepot_id()]);
+             ORDER BY b.stock_systeme DESC, b.numero", [$code]);
+        // Ligne qui part d'un autre dépôt que le sien : le magasinier la voit sans la choisir.
+        if (cmd_magasinier_hors_depot($_cmd_l, $l)) $dispo = [];
         $choisies = db_fetch_all(
             "SELECT b.id, b.numero, " . ($_src ? "b.films_restants AS stock_systeme" : "b.stock_systeme") . ", b.qte_initiale FROM commande_ligne_bobines clb
              JOIN op_bobines b ON b.id = clb.bobine_id
@@ -476,6 +489,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                                              'mot' => cmdbob_mot($l),
                                              'inter_site' => $_src > 0,
                                              'source_nom' => $_src ? db_fetch_value("SELECT nom FROM sites WHERE id=?", [$_src]) : null,
+                                             'depot_id'   => $_dep,
+                                             'depot_nom'  => db_fetch_value("SELECT nom FROM sites WHERE id=?", [$_dep]) ?? "l'entrepôt",
+                                             'hors_depot' => cmd_magasinier_hors_depot($_cmd_l, $l),
                                              'manque_max' => CMDBOB_MANQUE_INITIAL_MAX],
                                  'dispo' => $dispo, 'choisies' => $choisies]);
     }
@@ -501,6 +517,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             'statut'       => $b['statut'],
             'lieu'         => $b['site_nom'] ?? 'Entrepôt (sans site)',
             'a_entrepot'   => !$b['site_id'] || (int)$b['site_id'] === cmdbob_entrepot_id(),
+            // Dépôt où elle est (sans site : l'entrepôt), comparé au dépôt de chaque ligne.
+            'depot_id'     => $b['site_id'] ? (int)$b['site_id'] : cmdbob_entrepot_id(),
             'films'        => (int)$b['stock_systeme'],
             'reservee_pour'=> $res['numero_commande'] ?? null,
         ]);
@@ -524,6 +542,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                                            : 'Accès refusé : les bobines sont choisies par le site fournisseur ou le GSB.')
                 : 'Accès refusé — GSB ou gestionnaire de stock requis.');
         $_src = (int)($l['site_source_id'] ?? 0);
+        $_dep = cmdbob_depot_ligne($l);
+        if (cmd_magasinier_hors_depot(['site_source_id' => $l['site_source_id']], $l))
+            json_response(false, 'Cette ligne part de ' . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$_dep]) ?? 'un autre dépôt') . " : ses bobines sont choisies là-bas (GSB ou gestionnaire de stock).");
         if (!$ids) json_response(false, 'Choisissez au moins une bobine.');
         $cmd_id = (int)$l['commande_id'];
         // Sélection validée = figée : plus de nouveau choix une fois toutes les
@@ -546,11 +567,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                          WHERE b.id=? AND b.type_code=? AND b.site_id=? AND " . cis_sql_bobine_cessible('b'), [$bid, $code, $_src])
                     : db_fetch_one(
                     "SELECT b.* FROM op_bobines b
-                     WHERE b.id=? AND b.type_code=? AND b.statut='en_stock' AND (b.site_id IS NULL OR b.site_id=?)
-                       AND " . cmdbob_sql_libre('b'), [$bid, $code, cmdbob_entrepot_id()]);
+                     WHERE b.id=? AND b.type_code=? AND b.statut='en_stock' AND " . cmdbob_sql_au_depot('b', $_dep) . "
+                       AND " . cmdbob_sql_libre('b'), [$bid, $code]);
                 if (!$b) throw new Exception($_src
                     ? "Bobine #$bid indisponible : réservée, d'un autre type que $code, plus sur le site, ou saisie dans un point pas encore validé."
-                    : "Bobine #$bid indisponible : déjà réservée, pas en stock à l'entrepôt, ou d'un autre type que $code.");
+                    : "Bobine #$bid indisponible : déjà réservée, pas en stock à " . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$_dep]) ?? "l'entrepôt") . ", ou d'un autre type que $code.");
                 // Inter-site : le choix compte les films restants ERP.
                 if ($_src) $b['stock_systeme'] = (int)$b['films_restants'];
                 $choix[] = $b;
@@ -758,6 +779,98 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             ['prete' => $prete_sd]);
     }
 
+    // ── Réapprovisionnement d'un dépôt (gestionnaire de stock) : un site de
+    //    production cède du stock à l'entrepôt ou au magasin. C'est une sortie
+    //    diverse sans commande d'origine (cflux_est_reappro) : le site accepte
+    //    et prépare, un N+1 de l'Administration autorise l'enlèvement, puis le
+    //    gestionnaire de stock réceptionne au dépôt.
+    //    'reappro_dispo' : contrôle des lignes et disponible chez le site.
+    if ($action === 'reappro_dispo' || $action === 'reappro_depot') {
+        if (!$is_gestionnaire && !$est_admin) json_response(false, 'Accès refusé — Gestionnaire Stock requis.');
+        if (!$cis_ok) json_response(false, 'Migration commandes_inter_site non jouée sur cette base.');
+        $depot = (int)($_POST['depot_id'] ?? 0);
+        $src   = (int)($_POST['site_source_id'] ?? 0);
+        $note  = trim((string)($_POST['note'] ?? ''));
+        $brut  = json_decode((string)($_POST['lignes'] ?? '[]'), true);
+        if (!in_array($depot, array_map('intval', array_column($depots_list, 'id')), true))
+            json_response(false, 'Choisissez le dépôt à réapprovisionner.');
+        if (!$src || !cis_est_source_valide($src, $depot)) json_response(false, 'Choisissez le site qui fournit.');
+        if (!is_array($brut) || !$brut) json_response(false, 'Ajoutez au moins un article.');
+        if (mb_strlen($note) > 500) json_response(false, 'Motif trop long (500 caractères max).');
+        $lignes = []; $vus = [];
+        foreach ($brut as $b) {
+            if (!is_array($b)) json_response(false, 'Ligne invalide.');
+            $t   = (string)($b['type'] ?? '');
+            $aid = isset($b['article_id']) && is_numeric($b['article_id']) ? (int)$b['article_id'] : null;
+            $lib = trim((string)($b['libelle'] ?? ''));
+            $un  = strtoupper(strtr(trim((string)($b['unite'] ?? '')), ['é'=>'e','É'=>'E','î'=>'i','Î'=>'I'])) ?: 'UNITE';
+            $q   = $b['quantite'] ?? null;
+            if (($err = cis_controle_ligne(['type' => $t, 'article_id' => $aid, 'libelle' => $lib])) !== null) json_response(false, $err);
+            // Article, rouleaux : la désignation du catalogue, pas celle envoyée.
+            if ($t === 'article' && !($lib = (string)(db_fetch_value("SELECT libelle FROM articles WHERE id=?", [$aid]) ?? '')))
+                json_response(false, 'Article introuvable dans le catalogue.');
+            if (cmdbob_est_rouleau($t) && !($lib = (string)(db_fetch_value("SELECT CONCAT(code,' — ',libelle) FROM op_types_bobines WHERE id=?", [$aid]) ?? '')))
+                json_response(false, 'Type de bobine introuvable.');
+            if ($lib === '' || mb_strlen($lib) > 200) json_response(false, 'Désignation manquante ou trop longue sur une ligne.');
+            if (!in_array($un, ['UNITE','CARTON','BOBINE','BOITE'], true)) json_response(false, "Unité invalide pour « $lib ».");
+            if (!is_numeric($q) || (int)$q < 1 || (int)$q > 1000000) json_response(false, "Quantité invalide pour « $lib » : au moins 1.");
+            // Rouleaux comptés en films chez le fournisseur, comme une sortie diverse.
+            $l = cis_ligne_en_films(['type_article' => $t, 'article_id' => $aid, 'libelle' => $lib, 'quantite' => (int)$q, 'unite' => $un]);
+            if (!cmdbob_est_rouleau($t) && rcp_cle_stock($l) === null)
+                json_response(false, "« $lib » : ce stock n'est pas suivi par site, il ne peut pas passer d'un site à un dépôt.");
+            $cle = $t . '|' . (rcp_cle_stock($l)[1] ?? $aid ?? $lib);
+            if (isset($vus[$cle])) json_response(false, "« $lib » figure deux fois : regroupez la quantité sur une seule ligne.");
+            $vus[$cle] = true;
+            $lignes[] = $l;
+        }
+        // Disponible chez le site, dans l'unité de la ligne (films pour les
+        // rouleaux), déduction faite des sorties diverses déjà demandées.
+        $dispo = fn(array $l): int => cmdbob_est_rouleau($l['type_article'])
+            ? max(0, cis_stock_site($l, $src) - cis_films_promis_site($l, $src))
+            : cis_dispo_sortie($l, $src);
+        $mot = fn(array $l): string => cmdbob_est_rouleau($l['type_article'])
+            ? ($l['type_article'] === 'vignette' ? 'vignettes' : 'films') : (string)$l['unite'];
+        if ($action === 'reappro_dispo')
+            json_response(true, '', array_map(fn($l) => ['dispo' => $dispo($l), 'quantite' => (int)$l['quantite'], 'unite' => $mot($l)], $lignes));
+
+        $depot_nom = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$depot]) ?? '';
+        $src_nom   = db_fetch_value("SELECT nom FROM sites WHERE id=?", [$src]) ?? '';
+        $coords    = cis_coordinateurs($src);
+        db_begin();
+        try {
+            foreach ($lignes as $l) {
+                // Verrou sur le stock du site, comme une sortie diverse : deux
+                // demandes simultanées passent l'une après l'autre.
+                if (!cmdbob_est_rouleau($l['type_article'])) rcp_stock($l, $src, true);
+                if (($d = $dispo($l)) < (int)$l['quantite'])
+                    throw new Exception("$src_nom n'a que $d " . $mot($l) . " de « {$l['libelle']} » de disponible(s)"
+                        . " (stock moins les sorties diverses en cours) : {$l['quantite']} demandé(s).");
+            }
+            $num = ach_numero_commande();
+            db_query("INSERT INTO commandes (numero_commande,site_id,statut,notes,created_by,valide_par,valide_at,site_source_id,motif_inter_site)
+                      VALUES (?,?,'en_attente_livraison',?,?,?,NOW(),?,?)",
+                [$num, $depot, "Réapprovisionnement de $depot_nom par $src_nom" . ($note !== '' ? " — $note" : ''),
+                 $user['id'], $user['id'], $src, "Réapprovisionnement de $depot_nom" . ($note !== '' ? " : $note" : '')]);
+            $cmd_id = (int)db_last_id();
+            foreach ($lignes as $l) {
+                $pu = $l['type_article'] === 'article' ? (float)(db_fetch_value("SELECT prix_unitaire FROM articles WHERE id=?", [$l['article_id']]) ?? 0) : 0;
+                db_query("INSERT INTO commande_lignes (commande_id,type_article,article_id,libelle,quantite,unite,prix_unitaire,statut_ligne)
+                          VALUES (?,?,?,?,?,?,?,'valide')",
+                    [$cmd_id, $l['type_article'], $l['article_id'], $l['libelle'], (int)$l['quantite'], $l['unite'], $pu]);
+            }
+            $liste = implode(', ', array_map(fn($l) => "{$l['quantite']} " . $mot($l) . " de « {$l['libelle']} »", $lignes));
+            foreach ($coords as $_uid)
+                notif_create('info', "📦 Sortie diverse $num à accepter",
+                    "Le gestionnaire de stock demande à votre site de céder $liste pour réapprovisionner $depot_nom. Acceptez ou refusez la demande.",
+                    $_uid, '/pages/commandes.php');
+            audit_log($user['id'], 'CREATE', 'commandes', $cmd_id, "Réapprovisionnement $num de $depot_nom par $src_nom : $liste"
+                . ($note !== '' ? " — $note" : ''));
+            db_commit();
+        } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
+        json_response(true, "Réapprovisionnement $num créé : $src_nom doit d'abord accepter"
+            . ($coords ? '.' : ' (aucun coordinateur actif sur ce site : un administrateur devra accepter).'), ['id' => $cmd_id]);
+    }
+
     // ── Le site fournisseur accepte ou refuse une sortie diverse.
     if ($action === 'accepter_sortie' || $action === 'refuser_sortie') {
         if (!$cis_ok) json_response(false, 'Migration commandes_inter_site non jouée sur cette base.');
@@ -836,7 +949,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 notif_create('info', "❌ Sortie diverse {$cmd['numero_commande']} refusée",
                     "$src_nom refuse : $motif. " . ($reprise_num ? "La quantité est reprise par la commande $reprise_num, à expédier du dépôt."
                                                    : ($orig ? "La quantité revient à la commande {$orig['numero_commande']}."
-                                                            : "La commande d'origine est annulée : rien n'est repris.")),
+                                                            : (empty($cmd['commande_origine_id']) ? "Le réapprovisionnement est abandonné : demandez-le à un autre site si besoin."
+                                                                                                 : "La commande d'origine est annulée : rien n'est repris."))),
                     (int)$_uid, '/pages/commandes.php');
             audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, "Sortie diverse refusée par $src_nom : $motif"
                 . ($reprise_num ? " — reprise $reprise_num" : ''));
@@ -1115,9 +1229,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 if (!$s || $l['statut_ligne'] !== 'valide') continue;
                 // 1. Répartition : le gestionnaire choisit le dépôt d'une ligne pas encore préparée.
                 if (array_key_exists('depot_id', $s) && ($is_gestionnaire || $est_admin) && empty($cmd['site_source_id'])
-                    && cflux_ligne_a_depot($l) && !cmdbob_est_rouleau($l['type_article']) && empty($l['prepare_at'])) {
+                    && cflux_ligne_a_depot($l) && empty($l['prepare_at'])) {
                     $dep = (int)$s['depot_id'];
                     if (!in_array($dep, $depots_ok, true)) throw new Exception("Choisissez d'où sort « {$l['libelle']} » (entrepôt ou magasin).");
+                    if ($dep !== (int)cflux_depot_ligne($cmd, $l) && !empty($bobs[(int)$l['id']]))
+                        throw new Exception("Les bobines de « {$l['libelle']} » sont déjà choisies à " . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [cflux_depot_ligne($cmd, $l)]) ?? 'son dépôt')
+                            . " : faites refaire le choix avant de changer de dépôt.");
                     if ($dep !== (int)$l['depot_source_id']) {
                         db_query("UPDATE commande_lignes SET depot_source_id=? WHERE id=?", [$dep, (int)$l['id']]);
                         $l['depot_source_id'] = $dep;
@@ -1156,6 +1273,93 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         json_response(true, ($faites ? "$faites ligne(s) préparée(s)." : 'Répartition enregistrée.')
             . ($prete ? ($livreur_ok ? ' La commande est prête à enlever : le gestionnaire de stock va désigner le livreur.'
                                      : ' La commande est prête : le gestionnaire de stock l\'expédiera' . ($autor_actif ? ' après l\'accord de l\'Administration.' : '.')) : ''), ['prete' => $prete]);
+    }
+
+    // ── Partager une ligne entre dépôts (gestionnaire de stock) : une partie
+    //    sort du magasin, une autre de l'entrepôt. La ligne est découpée en
+    //    lignes sœurs, une par dépôt ; la préparation, le débit de chaque dépôt
+    //    à l'enlèvement, le bon de livraison et la réception suivent ensuite
+    //    chaque ligne comme avant. Les lignes sœurs (même article, pas encore
+    //    préparées) sont reprises ensemble : refaire le partage les regroupe
+    //    ou les redécoupe. Une sortie diverse se décide à part (bouton dédié).
+    if ($action === 'partager_depots') {
+        if (!$flux_ok) json_response(false, 'Migration commandes_preparation_livreur non jouée sur cette base.');
+        if (!$is_gestionnaire && !$est_admin) json_response(false, 'Accès refusé — Gestionnaire Stock requis.');
+        $ligne_id  = (int)($_POST['ligne_id'] ?? 0);
+        $rep       = json_decode((string)($_POST['repartition'] ?? ''), true);
+        $depots_ok = array_map('intval', array_column($depots_list, 'id'));
+        if (!is_array($rep)) json_response(false, 'Répartition invalide.');
+        $parts = [];
+        foreach ($rep as $r) {
+            $d = (int)($r['depot_id'] ?? 0);
+            $q = $r['quantite'] ?? 0;
+            if (!is_numeric($q) || (int)$q != $q || (int)$q < 0) json_response(false, 'Quantité invalide : un nombre entier, 0 ou plus.');
+            if ((int)$q === 0) continue;
+            if (!in_array($d, $depots_ok, true)) json_response(false, 'Dépôt invalide.');
+            if (isset($parts[$d])) json_response(false, 'Un même dépôt est indiqué deux fois.');
+            $parts[$d] = (int)$q;
+        }
+        if (!$parts) json_response(false, "Indiquez ce qui sort d'au moins un dépôt.");
+        $a_prevenir = []; $resume = [];
+        db_begin();
+        try {
+            $l   = db_fetch_one("SELECT * FROM commande_lignes WHERE id=? FOR UPDATE", [$ligne_id]);
+            $cmd = $l ? db_fetch_one("SELECT * FROM commandes WHERE id=? FOR UPDATE", [(int)$l['commande_id']]) : null;
+            if (!$cmd || $cmd['statut'] !== 'en_attente_livraison') throw new Exception('Commande introuvable ou plus à préparer.');
+            if (!empty($cmd['site_source_id'])) throw new Exception("Une sortie diverse part du site fournisseur, pas d'un dépôt.");
+            if ($l['statut_ligne'] !== 'valide' || (int)$l['quantite'] <= 0 || !cflux_ligne_a_depot($l))
+                throw new Exception("Cette ligne ne se partage pas entre dépôts (elle ne sort d'aucun stock suivi).");
+            if (!empty($l['prepare_at'])) throw new Exception("« {$l['libelle']} » est déjà préparée : rouvrez la préparation avant de la partager.");
+            $soeurs = db_fetch_all(
+                "SELECT * FROM commande_lignes
+                  WHERE commande_id=? AND statut_ligne='valide' AND prepare_at IS NULL AND quantite > 0
+                    AND type_article=? AND article_id <=> ? AND libelle=? AND unite=? AND prix_unitaire=?
+                    AND feb_ligne_id <=> ? AND ligne_origine_id <=> ?
+                  ORDER BY id FOR UPDATE",
+                [(int)$cmd['id'], $l['type_article'], $l['article_id'], $l['libelle'], $l['unite'], $l['prix_unitaire'],
+                 $l['feb_ligne_id'], $l['ligne_origine_id']]);
+            foreach ($soeurs as $s)
+                if (cmdbob_est_rouleau($l['type_article']) && cmdbob_ligne_a_bobines((int)$s['id']))
+                    throw new Exception("Des bobines sont déjà choisies pour « {$l['libelle']} » : faites refaire le choix avant de la partager.");
+            $total = array_sum(array_map(fn($s) => (int)$s['quantite'], $soeurs));
+            if (array_sum($parts) !== $total)
+                throw new Exception('Les dépôts totalisent ' . array_sum($parts) . " {$l['unite']} : il en faut $total, ni plus ni moins."
+                    . ' Un manque se justifie ensuite à la préparation.');
+            $i = 0;
+            foreach ($parts as $d => $q) {
+                $s = $soeurs[$i++] ?? null;
+                if ($s) {
+                    db_query("UPDATE commande_lignes SET quantite=?, depot_source_id=? WHERE id=?", [$q, $d, (int)$s['id']]);
+                    $avant = (int)$s['depot_source_id'];
+                } else {
+                    db_query("INSERT INTO commande_lignes (commande_id,type_article,article_id,libelle,quantite,unite,prix_unitaire,statut_ligne,
+                                                          motif_modification,feb_ligne_id,depot_source_id,ligne_origine_id)
+                              VALUES (?,?,?,?,?,?,?,'valide',?,?,?,?)",
+                        [(int)$cmd['id'], $l['type_article'], $l['article_id'], $l['libelle'], $q, $l['unite'], $l['prix_unitaire'],
+                         $l['motif_modification'], $l['feb_ligne_id'], $d, $l['ligne_origine_id']]);
+                    $avant = 0;
+                }
+                if ($avant !== $d && cflux_preparateur($cmd, ['type_article' => $l['type_article'], 'depot_source_id' => $d]) === 'entrepot')
+                    $a_prevenir[$d][] = "$q {$l['unite']} de « {$l['libelle']} »";
+                $resume[] = "$q à " . (db_fetch_value("SELECT nom FROM sites WHERE id=?", [$d]) ?? "#$d");
+            }
+            // Lignes sœurs en trop : supprimées, sauf si une sortie diverse ou
+            // une reprise y renvoie (gardées à zéro, comme une ligne entièrement
+            // servie par sortie diverse).
+            foreach (array_slice($soeurs, $i) as $s) {
+                if (db_fetch_value("SELECT 1 FROM commande_lignes WHERE ligne_origine_id=? LIMIT 1", [(int)$s['id']]))
+                    db_query("UPDATE commande_lignes SET quantite=0 WHERE id=?", [(int)$s['id']]);
+                else
+                    db_query("DELETE FROM commande_lignes WHERE id=?", [(int)$s['id']]);
+            }
+            foreach ($a_prevenir as $dep => $libs)
+                foreach (cflux_users_role(CFLUX_ROLE_ENTREPOT, (int)$dep) as $u)
+                    notif_create('info', "📦 Commande {$cmd['numero_commande']} à préparer",
+                        "À préparer à l'entrepôt : " . implode(', ', $libs) . '.', (int)$u['id'], '/pages/commandes.php');
+            audit_log($user['id'], 'UPDATE', 'commandes', (int)$cmd['id'], "« {$l['libelle']} » répartie entre dépôts : " . implode(', ', $resume));
+            db_commit();
+        } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
+        json_response(true, (count($parts) > 1 ? 'Ligne partagée : ' : 'Ligne regroupée : ') . implode(', ', $resume) . '.');
     }
 
     // ── Désigner (ou changer) le livreur d'une commande prête
@@ -1375,11 +1579,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $maj = db_query("UPDATE commandes SET statut='livree_site', livree_at=NOW(), photo_livraison=? WHERE id=? AND statut='en_cours_livraison'",
             [$up['filename'], $cmd_id]);
         if ($maj->rowCount() !== 1) json_response(false, 'Cette commande vient déjà d\'être livrée.');
-        foreach (cis_coordinateurs((int)$cmd['site_id']) as $uid)
+        foreach (cflux_receptionnaires($cmd) as $uid)
             notif_create('info', "📦 Commande {$cmd['numero_commande']} livrée",
                 "Le livreur a livré votre commande : contrôlez-la et réceptionnez-la ligne par ligne.", $uid, '/pages/commandes.php');
         audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, 'Commande livrée au site (photo du BL signé jointe)');
-        json_response(true, 'Livraison enregistrée. Le chef de site va réceptionner la commande.');
+        json_response(true, cflux_vers_depot($cmd) ? 'Livraison enregistrée. Le gestionnaire de stock va réceptionner la commande au dépôt.'
+                                                   : 'Livraison enregistrée. Le chef de site va réceptionner la commande.');
     }
 
     // ── 4. Réceptionner (coordinateur confirme réception)
@@ -1392,9 +1597,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if ($cmd['statut'] === 'en_cours_livraison' && !empty($cmd['livreur_id']) && $livreur_ok)
             json_response(false, 'Le livreur n\'a pas encore confirmé la livraison de cette commande.');
         // La réception se fait sur le site qui reçoit : pas par le gestionnaire
-        // qui vient d'expédier.
-        if (!$is_coord) json_response(false,'Seul le coordinateur du site destinataire peut réceptionner la commande.');
-        if ($cmd['site_id'] != $site_force) json_response(false,'Accès refusé.');
+        // qui vient d'expédier. Un dépôt (réapprovisionnement) n'a pas de
+        // coordinateur : le gestionnaire de stock le réceptionne.
+        if (cflux_vers_depot($cmd)) {
+            if (!$is_gestionnaire && !$est_admin) json_response(false, 'Seul le gestionnaire de stock réceptionne une commande destinée à un dépôt.');
+        } else {
+            if (!$is_coord) json_response(false,'Seul le coordinateur du site destinataire peut réceptionner la commande.');
+            if ($cmd['site_id'] != $site_force) json_response(false,'Accès refusé.');
+        }
         if (!db_colonne_existe('commandes', 'bl_reception'))
             json_response(false, "Migration commandes_bl_reception non jouée sur cette base.");
         // Déclaration ligne par ligne (includes/reception_commande.php) :
@@ -1484,9 +1694,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 } else {
                     $nb_pmma++;
                 }
-                rcp_mouvement($lr, (int)$cmd['site_id'], (int)$lr['qte']);
+                // Dépôt réapprovisionné : le stock central des articles suit (le
+                // site fournisseur, lui, n'en faisait pas partie).
+                rcp_mouvement($lr, (int)$cmd['site_id'], (int)$lr['qte'], cis_est_depot((int)$cmd['site_id']));
             }
-            audit_log($user['id'],'UPDATE','commandes',$cmd_id,"Réception confirmée par coordinateur"
+            audit_log($user['id'],'UPDATE','commandes',$cmd_id,"Réception confirmée par " . (cflux_vers_depot($cmd) ? 'le gestionnaire de stock (dépôt)' : 'coordinateur')
                 . ($nb_ecarts_rec ? " — $nb_ecarts_rec manque(s) déclaré(s)" : ''));
             if ($nb_ecarts_rec)
                 rcp_notifier_ecarts($cmd, $nb_ecarts_rec,
@@ -1499,7 +1711,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 $nb_art, $nb_riv, $nb_pmma
             );
             if ($nb_bob_rec > 0)
-                $msg .= " | Bobines : $nb_bob_rec, en stock sur le site (demande d'utilisation pour les utiliser)";
+                $msg .= " | Bobines : $nb_bob_rec, " . (cflux_vers_depot($cmd) ? "en stock à $site_nom_rec" : "en stock sur le site (demande d'utilisation pour les utiliser)");
             if ($nb_equip_op > 0)
                 $msg .= " | Équipements créés : $nb_equip_op";
             if ($nb_ecarts_rec > 0)
@@ -1518,7 +1730,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
         $cmd    = db_fetch_one("SELECT * FROM commandes WHERE id=? AND statut IN ('en_cours_livraison','livree_site')", [$cmd_id]);
         if (!$cmd) json_response(false, 'Commande introuvable ou statut incorrect.');
-        if (!$is_coord || $cmd['site_id'] != $site_force) json_response(false, 'Accès refusé.');
+        if (cflux_vers_depot($cmd) ? (!$is_gestionnaire && !$est_admin) : (!$is_coord || $cmd['site_id'] != $site_force))
+            json_response(false, 'Accès refusé.');
         json_response(true, '', ['par_ligne' => rcp_disponible(), 'lignes' => rcp_lignes_a_recevoir($cmd_id)]);
     }
 
@@ -1538,6 +1751,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     // ── Annuler commande en_attente
     if ($action === 'annuler') {
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
+        // Réapprovisionnement d'un dépôt : le gestionnaire de stock l'annule
+        // tant qu'il n'a pas quitté le site fournisseur (motif obligatoire,
+        // bobines réservées libérées, site et livreur prévenus).
+        $cmd_re = db_fetch_one("SELECT * FROM commandes WHERE id=? AND statut IN ('en_attente_livraison','prete_enlevement')", [$cmd_id]);
+        if ($cmd_re && cflux_est_reappro($cmd_re)) {
+            if (!$is_gestionnaire && !$est_admin) json_response(false, 'Accès refusé — Gestionnaire Stock requis.');
+            $motif = trim($_POST['motif'] ?? '');
+            if ($motif === '') json_response(false, "Le motif de l'annulation est obligatoire.");
+            db_begin();
+            try {
+                // Sous condition du statut : un enlèvement fait entre-temps l'emporte.
+                $maj = db_query("UPDATE commandes SET statut='annule', motif_rejet_global=? WHERE id=? AND statut IN ('en_attente_livraison','prete_enlevement')",
+                    ["Réapprovisionnement annulé : $motif", $cmd_id]);
+                if ($maj->rowCount() !== 1) throw new Exception("Ce réapprovisionnement vient de quitter le site : il ne peut plus être annulé.");
+                if (cmdbob_actif()) db_query("DELETE FROM commande_ligne_bobines WHERE commande_id=? AND statut='assigne'", [$cmd_id]);
+                foreach (cis_coordinateurs((int)$cmd_re['site_source_id']) as $_uid)
+                    notif_create('info', "Sortie diverse {$cmd_re['numero_commande']} annulée",
+                        "Le gestionnaire de stock annule le réapprovisionnement : rien ne part, remettez en place ce qui était préparé. Motif : $motif",
+                        $_uid, '/pages/commandes.php');
+                if ($flux_ok) cflux_prevenir_livreur_retire($cmd_re, 'le réapprovisionnement est annulé');
+                audit_log($user['id'], 'UPDATE', 'commandes', $cmd_id, "Réapprovisionnement annulé — motif : $motif");
+                db_commit();
+            } catch (Exception $e) { db_rollback(); json_response(false, $e->getMessage()); }
+            json_response(true, 'Réapprovisionnement annulé. Le site fournisseur est prévenu.');
+        }
         // Le GSB peut aussi annuler une commande validée dont les bobines
         // restent à choisir (rien n'a encore quitté le dépôt) : motif
         // obligatoire, réservations libérées, demandeur prévenu.
@@ -1655,6 +1893,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $lignes = db_fetch_all("SELECT cl.*, a.stock_global AS stock_central FROM commande_lignes cl
             LEFT JOIN articles a ON a.id=cl.article_id WHERE cl.commande_id=? ORDER BY cl.id", [$cmd_id]);
         $bob = cmdbob_par_ligne($cmd_id);
+        // Lignes sœurs (même article, pas encore préparées) : le partage entre
+        // dépôts en cours, repris par l'action 'partager_depots'.
+        $_cle_soeur = fn(array $x) => $x['statut_ligne'] === 'valide' && empty($x['prepare_at']) && (int)$x['quantite'] > 0
+            ? json_encode([$x['type_article'], $x['article_id'], $x['libelle'], $x['unite'], $x['prix_unitaire'], $x['feb_ligne_id'], $x['ligne_origine_id']])
+            : null;
+        $_soeurs = [];
+        foreach ($lignes as $_x) if (($_k = $_cle_soeur($_x)) !== null) {
+            $_soeurs[$_k]['total'] = ($_soeurs[$_k]['total'] ?? 0) + (int)$_x['quantite'];
+            $_d = (int)($_x['depot_source_id'] ?? 0);
+            $_soeurs[$_k]['parts'][$_d] = ($_soeurs[$_k]['parts'][$_d] ?? 0) + (int)$_x['quantite'];
+            $_soeurs[$_k]['n'] = ($_soeurs[$_k]['n'] ?? 0) + 1;
+            // Une ligne sœur a déjà ses bobines : le partage est figé (refaire le choix d'abord).
+            if (!empty($bob[(int)$_x['id']])) $_soeurs[$_k]['fige'] = true;
+        }
         foreach ($lignes as &$_l) {
             $_l['bobines'] = cmdbob_est_rouleau($_l['type_article']) ? ($bob[(int)$_l['id']] ?? []) : [];
             if ($_l['bobines']) $_l['qte_bobines'] = cmdbob_qte_livree($_l, $_l['bobines'], !empty($_cmd_v['site_source_id']));
@@ -1668,15 +1920,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 $_l['preparateur']   = cflux_preparateur($_cmd_v, $_l);
                 $_l['peut_preparer'] = $_cmd_v['statut'] === 'en_attente_livraison' && cflux_peut_preparer($_cmd_v, $_l, $ctx_prep);
                 $_l['peut_repartir'] = $_cmd_v['statut'] === 'en_attente_livraison' && ($is_gestionnaire || $est_admin)
-                    && empty($_cmd_v['site_source_id']) && $_l['a_depot'] && !cmdbob_est_rouleau($_l['type_article'])
+                    && empty($_cmd_v['site_source_id']) && $_l['a_depot'] && !$_l['bobines']
                     && empty($_l['prepare_at']) && $_l['statut_ligne'] === 'valide';
+                if ($_l['peut_repartir'] && ($_k = $_cle_soeur($_l)) !== null && empty($_soeurs[$_k]['fige']))
+                    $_l['partage'] = ['total' => $_soeurs[$_k]['total'], 'n' => $_soeurs[$_k]['n'], 'parts' => (object)$_soeurs[$_k]['parts']];
                 $_l['prepare_par_nom'] = $_l['prepare_par'] ? db_fetch_value("SELECT CONCAT(prenom,' ',nom) FROM users WHERE id=?", [(int)$_l['prepare_par']]) : null;
                 // Stock du dépôt, dans l'unité de la ligne, pour qui prépare (son
                 // dépôt) ou répartit (chaque dépôt possible) : un manque se voit à
                 // la préparation, pas seulement au refus de l'enlèvement.
-                if (($_l['peut_preparer'] || $_l['peut_repartir']) && !cmdbob_est_rouleau($_l['type_article']) && rcp_cle_stock($_l)) {
+                $_deps = $_l['peut_repartir'] ? array_map('intval', array_column($depots_list, 'id')) : ($_dep ? [$_dep] : []);
+                if (($_l['peut_preparer'] || $_l['peut_repartir']) && cmdbob_est_rouleau($_l['type_article']) && empty($_cmd_v['site_source_id'])) {
+                    // Rouleaux libres du type au dépôt (en rouleaux ou en films, comme la ligne).
+                    $_l['stocks'] = (object)[];
+                    foreach ($_deps as $_d) $_l['stocks']->{$_d} = cmdbob_stock_depot($_l, $_d);
+                } elseif (($_l['peut_preparer'] || $_l['peut_repartir']) && !cmdbob_est_rouleau($_l['type_article']) && rcp_cle_stock($_l)) {
                     $_u = max(1, rcp_unites($_l, 1));
-                    $_deps = $_l['peut_repartir'] ? array_map('intval', array_column($depots_list, 'id')) : ($_dep ? [$_dep] : []);
                     $_l['stocks'] = (object)[];
                     foreach ($_deps as $_d) $_l['stocks']->{$_d} = intdiv((int)rcp_stock($_l, $_d), $_u);
                 }
@@ -2028,7 +2286,10 @@ if ($flux_ok && ($role_slug === 'gestionnaire_stock_bobines' || ($is_gestionnair
     $_a_la_main = $livreur_ok
         ? 'c.livreur_id IS NULL' . ($autor_actif ? ' OR c.enlevement_refuse_at IS NOT NULL' : '')
         : ($autor_actif ? 'c.enlevement_autorise_at IS NOT NULL OR c.enlevement_refuse_at IS NOT NULL' : '1=1');
-    $ordre_sql = "CASE WHEN c.statut='prete_enlevement' AND ($_a_la_main) THEN -1 ELSE $ordre_sql END";
+    // Réapprovisionnement en route vers un dépôt : c'est lui qui le réceptionne.
+    $_a_recevoir = "s.type IN ('entrepot','magasin') AND (c.statut='livree_site' OR (c.statut='en_cours_livraison'"
+                 . ($livreur_ok ? " AND c.livreur_id IS NULL" : '') . "))";
+    $ordre_sql = "CASE WHEN (c.statut='prete_enlevement' AND ($_a_la_main)) OR ($_a_recevoir) THEN -1 ELSE $ordre_sql END";
 }
 
 $commandes = db_fetch_all(
@@ -3117,6 +3378,11 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <?php endif; ?>
     </select>
   </form>
+  <?php if($peut_reappro): ?>
+  <button class="btn btn-secondary" onclick="ouvrirReappro()" title="Demander à un site de céder du stock à l'entrepôt ou au magasin">
+    <i class="ph ph-arrows-left-right" aria-hidden="true"></i> Réapprovisionner un dépôt
+  </button>
+  <?php endif; ?>
   <?php if($can_create): ?>
   <button class="btn btn-primary" onclick="ouvrirNouvelle()">
     <i class="ph-duotone ph-plus"></i> Nouvelle commande
@@ -3146,6 +3412,8 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
           <td style="font-family:monospace;font-weight:700;color:var(--primary-d);white-space:nowrap"><?= h($cmd['numero_commande']) ?>
             <?php if(!empty($cmd['origine_numero'])): ?>
             <div style="font-family:inherit;font-size:11px;font-weight:600;color:#6D28D9;margin-top:2px" title="Commande née de la commande <?= h($cmd['origine_numero']) ?>">↳ <?= !empty($cmd['site_source_id']) ? 'sortie diverse' : 'reprise' ?> de <?= h($cmd['origine_numero']) ?></div>
+            <?php elseif($cis_ok && cflux_est_reappro($cmd)): ?>
+            <div style="font-family:inherit;font-size:11px;font-weight:600;color:#6D28D9;margin-top:2px" title="Sortie diverse demandée par le gestionnaire de stock pour réapprovisionner le dépôt">↳ réapprovisionnement</div>
             <?php endif; ?>
             <?php if((int)($cmd['nb_sorties'] ?? 0) > 0): ?>
             <div style="font-family:inherit;font-size:11px;font-weight:600;color:#6D28D9;margin-top:2px"><?= (int)$cmd['nb_sorties'] ?> sortie<?= (int)$cmd['nb_sorties'] > 1 ? 's' : '' ?> diverse<?= (int)$cmd['nb_sorties'] > 1 ? 's' : '' ?></div>
@@ -3296,7 +3564,10 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
               <button class="btn btn-primary btn-sm" style="white-space:nowrap" onclick="ouvrirLivraison(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-truck" aria-hidden="true"></i> Expédier</button>
               <?php endif; ?>
             <?php endif; ?>
-            <?php if($is_coord && !$_fourn && ($cmd['statut']==='livree_site' || ($cmd['statut']==='en_cours_livraison' && (empty($cmd['livreur_id']) || !$livreur_ok)))): ?>
+            <?php // Un dépôt (réapprovisionnement) n'a pas de coordinateur : le gestionnaire de stock réceptionne.
+                  $_vers_depot = cflux_vers_depot($cmd);
+                  if((($is_coord && !$_fourn && !$_vers_depot) || ($_vers_depot && ($is_gestionnaire || $est_admin)))
+                     && ($cmd['statut']==='livree_site' || ($cmd['statut']==='en_cours_livraison' && (empty($cmd['livreur_id']) || !$livreur_ok)))): ?>
               <button class="btn btn-success btn-sm" onclick="receptionner(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Réceptionner</button>
             <?php endif; ?>
             <?php if(($ecarts_ouverts[$cmd['id']] ?? 0) && ($is_gestionnaire || $is_gsb)): ?>
@@ -3304,6 +3575,9 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <?php endif; ?>
             <?php if($cmd['statut']==='modification_demandee' && $is_coord && !$_fourn): ?>
               <button class="btn btn-sm" style="background:#ede9fe;color:#5b21b6;border:1.5px solid #ddd6fe" onclick="ouvrirCorrection(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Corriger</button>
+            <?php endif; ?>
+            <?php if(($is_gestionnaire || $est_admin) && $cis_ok && in_array($cmd['statut'], ['en_attente_livraison','prete_enlevement'], true) && cflux_est_reappro($cmd)): ?>
+              <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5" title="Annuler le réapprovisionnement" aria-label="Annuler le réapprovisionnement" onclick="annulerReappro(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-x" aria-hidden="true"></i></button>
             <?php endif; ?>
             <?php if($is_gsb && $bob_a_choisir && !$_inter): ?>
               <button class="btn btn-sm" style="background:#FEE2E2;color:#991B1B;border:1.5px solid #FCA5A5" title="Annuler la commande (bobines non choisies)" aria-label="Annuler la commande" onclick="annulerPrepa(<?= $cmd['id'] ?>,<?= js_str($cmd['numero_commande']) ?>)"><i class="ph ph-x" aria-hidden="true"></i></button>
@@ -3442,6 +3716,85 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 </div>
 <?php endif; ?>
 
+<!-- ═══ MODAL RÉAPPROVISIONNEMENT D'UN DÉPÔT (gestionnaire de stock) ═══ -->
+<?php if($peut_reappro): ?>
+<div id="modalReappro" style="display:none;position:fixed;inset:0;background:rgba(6,3,58,.55);z-index:1000;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto">
+  <div style="background:white;border-radius:18px;padding:26px;width:780px;max-width:96vw;box-shadow:0 20px 60px rgba(0,0,0,.25);margin:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:17px;font-weight:800;color:var(--navy)">
+        <i class="ph ph-arrows-left-right" aria-hidden="true"></i> Réapprovisionner un dépôt
+      </h3>
+      <button onclick="fermer('Reappro')" aria-label="Fermer" style="background:none;border:none;font-size:22px;cursor:pointer"><i class="ph ph-x" aria-hidden="true"></i></button>
+    </div>
+    <p style="font-size:12.5px;color:#475569;margin:0 0 16px;max-width:70ch">Le site choisi cède une partie de son stock au dépôt : il accepte et prépare, un N+1 de l'Administration autorise l'enlèvement, puis vous réceptionnez au dépôt.</p>
+    <div id="alertReappro"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+      <div>
+        <label for="rDepot" style="font-size:12px;font-weight:600;color:var(--navy)">Dépôt à réapprovisionner *</label>
+        <select class="form-control" id="rDepot" style="margin-top:4px" onchange="verifierReappro()">
+          <?php foreach($depots_list as $d): ?><option value="<?= (int)$d['id'] ?>" data-type="<?= h($d['type']) ?>"><?= h($d['nom']) ?> (<?= $d['type'] === 'entrepot' ? 'entrepôt' : 'magasin' ?>)</option><?php endforeach; ?>
+        </select>
+      </div>
+      <div>
+        <label for="rSite" style="font-size:12px;font-weight:600;color:var(--navy)">Site qui fournit *</label>
+        <select class="form-control" id="rSite" style="margin-top:4px" onchange="verifierReappro()">
+          <option value="">— Sélectionner —</option>
+          <?php foreach(cis_sites_sources(0) as $s): ?><option value="<?= (int)$s['id'] ?>"><?= h($s['nom']) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+    </div>
+    <div style="background:var(--tertiary);border-radius:12px;padding:14px;margin-bottom:14px">
+      <div style="display:grid;grid-template-columns:150px 1fr;gap:12px;margin-bottom:10px">
+        <div>
+          <label for="rType" style="font-size:12px;font-weight:600;color:var(--navy)">Catégorie</label>
+          <select class="form-control" id="rType" onchange="onReapproType()" style="margin-top:4px">
+            <option value="article">📦 Article</option>
+            <option value="bobine">🎞️ Bobine</option>
+            <option value="vignette">🏷️ Vignette</option>
+            <option value="pmma">🖨️ PMMA</option>
+            <option value="rivet">🔩 Rivets</option>
+          </select>
+        </div>
+        <div>
+          <label for="rArticle" style="font-size:12px;font-weight:600;color:var(--navy)">Article</label>
+          <select class="form-control" id="rArticle" style="margin-top:4px" onchange="onReapproArticle()"></select>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end">
+        <div>
+          <label for="rQte" style="font-size:12px;font-weight:600;color:var(--navy)">Quantité</label>
+          <input type="number" class="form-control" id="rQte" value="1" min="1" step="1" style="margin-top:4px">
+        </div>
+        <div>
+          <label for="rUnite" style="font-size:12px;font-weight:600;color:var(--navy)">Unité</label>
+          <select class="form-control" id="rUnite" style="margin-top:4px"></select>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="ajouterLigneReappro()">+ Ajouter</button>
+      </div>
+    </div>
+    <div style="border:1.5px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:14px">
+      <table class="coord-table" style="width:100%;border-collapse:collapse">
+        <thead><tr>
+          <th style="padding:10px 13px;font-size:12px;text-align:left">Article</th>
+          <th style="padding:10px 13px;font-size:12px;text-align:center">Demandé</th>
+          <th style="padding:10px 13px;font-size:12px;text-align:center">Disponible chez le site</th>
+          <th style="padding:10px 13px;width:32px"></th>
+        </tr></thead>
+        <tbody id="reapproBody"></tbody>
+      </table>
+    </div>
+    <div class="form-group" style="margin-bottom:18px">
+      <label for="rNote">Motif</label>
+      <textarea class="form-control" id="rNote" rows="2" maxlength="500" placeholder="Ex. : stock du magasin bas avant les commandes de la semaine"></textarea>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px">
+      <button class="btn btn-secondary" onclick="fermer('Reappro')">Annuler</button>
+      <button class="btn btn-primary" id="btnReappro" onclick="envoyerReappro(this)"><i class="ph-duotone ph-paper-plane-tilt"></i> Envoyer la demande au site</button>
+    </div>
+  </div>
+</div>
+<?php endif; ?>
+
 <!-- ═══ MODAL VALIDATION SUPERVISEUR ═══ -->
 <?php if($is_superviseur): ?>
 <div id="modalValidation" style="display:none;position:fixed;inset:0;background:rgba(6,3,58,.55);z-index:1000;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto">
@@ -3479,14 +3832,14 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
 </div>
 <?php endif; ?>
 
-<!-- ═══ MODAL RÉCEPTION (coordinateur) : bon de livraison PDF obligatoire ═══ -->
-<?php if($is_coord): ?>
+<!-- ═══ MODAL RÉCEPTION (coordinateur ; gestionnaire de stock pour un dépôt) : bon de livraison PDF obligatoire ═══ -->
+<?php if($is_coord || $is_gestionnaire || $est_admin): ?>
 <div id="modalReception" style="display:none;position:fixed;inset:0;background:rgba(6,3,58,.55);z-index:1000;align-items:center;justify-content:center">
   <div style="background:white;border-radius:18px;padding:26px;width:720px;max-width:96vw;max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)">
     <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;font-weight:800;color:var(--navy);margin-bottom:12px" id="titleReception">Réceptionner la commande</h3>
     <div id="alertReception"></div>
     <div id="receptionLignesBox" style="display:none;margin-bottom:14px">
-      <p style="font-size:13px;color:var(--muted);margin:0 0 8px">Pour chaque article, indiquez ce que vous avez <strong>réellement reçu</strong>. Le stock du site n'est crédité que du reçu ; un manque est signalé au gestionnaire de stock.</p>
+      <p style="font-size:13px;color:var(--muted);margin:0 0 8px">Pour chaque article, indiquez ce que vous avez <strong>réellement reçu</strong>. Le stock n'est crédité que du reçu ; un manque est signalé au gestionnaire de stock.</p>
       <div id="receptionLignes"></div>
     </div>
     <p style="font-size:13px;color:var(--muted);margin-bottom:12px">Joignez le bon de livraison signé (PDF, 10 Mo maximum).</p>
@@ -3532,7 +3885,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <button onclick="fermerBobines(false)" style="background:none;border:none;font-size:22px;cursor:pointer" aria-label="Fermer"><i class="ph ph-x" aria-hidden="true"></i></button>
     </div>
     <div id="introBobines" style="background:#EFF6FF;border:1px solid #BFDBFE;padding:10px 12px;border-radius:8px;margin-bottom:14px;font-size:13px;color:#1E3A8A">
-      Choisissez les bobines à expédier parmi celles en stock à l'entrepôt : la somme de leurs quantités système doit égaler la quantité demandée. Une bobine qui démarre à 497, 498 ou 499 films compte pour une bobine de 500. Elles restent à l'entrepôt, réservées pour cette commande, et passent au site, en stock, à sa réception.
+      Choisissez les bobines à expédier parmi celles en stock au dépôt de chaque ligne (entrepôt ou magasin) : la somme de leurs quantités système doit égaler la quantité demandée. Une bobine qui démarre à 497, 498 ou 499 films compte pour une bobine de 500. Elles restent au dépôt, réservées pour cette commande, et passent au site, en stock, à sa réception.
     </div>
     <!-- Scan du QR des bobines : douchette (le code arrive comme une frappe
          clavier suivie d'Entrée) ou appareil photo du téléphone / de la tablette. -->
@@ -3807,6 +4160,55 @@ async function ouvrirPreparation(cmdId, num){
   lignesPrep.forEach((l,i) => majPrepLigne(i));
   document.getElementById('modalPreparation').style.display = 'flex';
 }
+// ── Partage d'une ligne entre dépôts (une partie du magasin, une partie de l'entrepôt)
+function ouvrirPartage(i){
+  const l = lignesPrep[i], box = document.getElementById(`partBox${i}`);
+  if (!box) return;
+  if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+  const parts = Object.assign({}, l.partage.parts || {});
+  // Partie sans dépôt choisi : elle va au dépôt affiché dans « Sort de ».
+  if (parts['0'] !== undefined) { const d = String(l.depot_effectif || (depotsPrepData[0]||{}).id); parts[d] = (parts[d]||0) + parts['0']; delete parts['0']; }
+  box.innerHTML = `<div style="font-size:12.5px;font-weight:700;color:#0369A1;margin-bottom:8px">D'où sortent les ${l.partage.total} ${escB(l.unite||'')} ?</div>`
+    + depotsPrepData.map(d => {
+        const st = l.stocks && (String(d.id) in l.stocks) ? `stock : ${l.stocks[d.id]} ${escB(l.unite||'')}` : '';
+        return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+          <label for="part${i}_${d.id}" style="flex:1;font-size:12.5px">${escB(d.nom)} <span style="color:var(--muted)">(${d.type==='magasin'?'magasin':'entrepôt'}${st ? ' · ' + st : ''})</span></label>
+          <input type="number" id="part${i}_${d.id}" class="form-control part-qte" data-idx="${i}" data-depot="${d.id}" data-stock="${l.stocks && (String(d.id) in l.stocks) ? l.stocks[d.id] : ''}"
+            value="${parts[String(d.id)] || 0}" min="0" step="1" oninput="majPartage(${i})" style="width:110px;border-radius:8px;text-align:center;font-weight:700">
+        </div>`; }).join('')
+    + `<div id="partInfo${i}" role="status" aria-live="polite" style="font-size:12px;margin:6px 0 8px"></div>
+       <div style="display:flex;justify-content:flex-end;gap:8px">
+         <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('partBox${i}').style.display='none'">Annuler</button>
+         <button type="button" class="btn btn-primary btn-sm" onclick="enregistrerPartage(${i},this)">Enregistrer le partage</button>
+       </div>`;
+  box.style.display = '';
+  majPartage(i);
+}
+function majPartage(i){
+  const l = lignesPrep[i], info = document.getElementById(`partInfo${i}`);
+  let somme = 0, trop = [];
+  document.querySelectorAll(`.part-qte[data-idx="${i}"]`).forEach(inp => {
+    const q = parseInt(inp.value) || 0; somme += q;
+    const st = inp.dataset.stock === '' ? null : parseInt(inp.dataset.stock);
+    inp.style.borderColor = st !== null && q > st ? 'var(--danger-d)' : '';
+    if (st !== null && q > st) trop.push(inp.dataset.depot);
+  });
+  const ecart = l.partage.total - somme;
+  info.innerHTML = ecart === 0
+    ? `<span style="color:var(--success-d);font-weight:700">Total : ${somme} ${escB(l.unite||'')}</span>`
+    : `<span style="color:var(--danger-d);font-weight:700">Total : ${somme} sur ${l.partage.total} ${escB(l.unite||'')} (${ecart > 0 ? 'il manque ' + ecart : (-ecart) + ' de trop'})</span>`;
+  if (trop.length) info.innerHTML += `<div style="color:var(--danger-d)">Au-delà du stock d'un dépôt, l'enlèvement sera refusé.</div>`;
+}
+async function enregistrerPartage(i, btn){
+  const l = lignesPrep[i];
+  const rep = [...document.querySelectorAll(`.part-qte[data-idx="${i}"]`)].map(inp => ({depot_id: parseInt(inp.dataset.depot), quantite: parseInt(inp.value) || 0}));
+  btn.disabled = true;
+  const d = await ap({action:'partager_depots', ligne_id: l.id, repartition: JSON.stringify(rep)});
+  btn.disabled = false;
+  if (!d.success) { afficherAlerte('alertPreparation', d.message, 'danger'); return; }
+  toast(d.message, 'success');
+  await ouvrirPreparation(prepCmdId, prepCmdNum);   // les lignes ont changé : on recharge la préparation
+}
 // Le gestionnaire prépare la ligne si elle ne part pas d'un entrepôt qui a son magasinier.
 function prepParMoi(l, i){
   if (!l.peut_repartir) return !!l.peut_preparer;
@@ -3823,6 +4225,10 @@ function blocPrep(l, i){
         ${depotsPrepData.map(d => `<option value="${d.id}" ${String(d.id)===String(l.depot_effectif||'')?'selected':''}>${escB(d.nom)} (${d.type==='magasin'?'magasin':'entrepôt'}${d.magasinier?' — préparé par l\'entrepôt':''})</option>`).join('')}
       </select></div>` : (l.depot_nom ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">Sort de : <strong>${escB(l.depot_nom)}</strong></div>` : '');
   const sd = (l.peut_sd) ? `<button type="button" class="btn btn-sm" style="margin-top:6px;background:#F5F3FF;color:#5B21B6;border:1.5px solid #DDD6FE" onclick="ouvrirSortie(${i})"><i class="ph ph-arrows-left-right" aria-hidden="true"></i> Sortie diverse</button>` : '';
+  // Partage entre dépôts (magasin + entrepôt) : la ligne est découpée, une ligne par dépôt.
+  const part = (l.peut_repartir && l.partage && depotsPrepData.length > 1)
+    ? `${l.partage.n > 1 ? `<div style="font-size:12px;margin-top:4px;color:#0369A1;font-weight:600"><i class="ph ph-split-horizontal" aria-hidden="true"></i> Partagée entre ${l.partage.n} dépôts (${l.partage.total} ${escB(l.unite||'')} au total)</div>` : ''}
+       <button type="button" class="btn btn-sm" style="margin-top:6px;margin-right:6px;background:#F0F9FF;color:#0369A1;border:1.5px solid #BAE6FD" onclick="ouvrirPartage(${i})"><i class="ph ph-split-horizontal" aria-hidden="true"></i> ${l.partage.n > 1 ? 'Modifier le partage' : 'Partager entre dépôts'}</button>` : '';
   return `<div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:8px">
     <div style="display:grid;grid-template-columns:1fr 240px;gap:12px;align-items:start">
       <div>
@@ -3830,11 +4236,12 @@ function blocPrep(l, i){
         <div style="font-size:12px;color:var(--muted)">${(l.sorties||[]).length?'Reste à servir':'Commandé'} : <strong>${l.quantite}</strong> ${escB(l.unite||'')} · ${escB(l.type_article||'article')}</div>
         ${depSel}
         ${(estRouleau(l.type_article)&&(l.bobines||[]).length)?`<div style="font-size:12px;margin-top:3px;color:#075985">Bobines choisies : <strong style="font-family:monospace">${l.bobines.map(b=>escB(b.numero)).join(', ')}</strong></div>`:''}
-        ${sorties}${sd}
+        ${sorties}${part}${sd}
         ${rej?'<span style="background:#FEE2E2;color:#991B1B;padding:2px 7px;border-radius:8px;font-size:10.5px;font-weight:700">❌ Ligne rejetée</span>':''}
       </div>
       <div id="prepCell${i}"></div>
     </div>
+    ${part?`<div id="partBox${i}" style="display:none;margin-top:10px;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:10px"></div>`:''}
     ${l.peut_sd?`<div id="sdBox${i}" style="display:none;margin-top:10px;background:#F5F3FF;border:1px solid #DDD6FE;border-radius:8px;padding:10px"></div>`:''}
   </div>`;
 }
@@ -4360,6 +4767,92 @@ async function confirmerCorrection() {
   else afficherAlerte('alertCorrection', d.message, 'danger');
 }
 
+// ── Réapprovisionnement d'un dépôt (gestionnaire de stock)
+let lignesReappro = [];
+function ouvrirReappro(){
+  lignesReappro = [];
+  document.getElementById('rSite').value = '';
+  document.getElementById('rNote').value = '';
+  document.getElementById('rQte').value = 1;
+  document.getElementById('alertReappro').innerHTML = '';
+  document.getElementById('rType').value = 'article';
+  onReapproType(); renderReappro();
+  document.getElementById('modalReappro').style.display = 'flex';
+}
+function onReapproType(){
+  const type = document.getElementById('rType').value;
+  const map  = {article:articlesData, bobine:bobinesData, vignette:vignettesData, pmma:pmmaData, rivet:rivetData};
+  document.getElementById('rArticle').innerHTML = '<option value="">— Sélectionner —</option>'
+    + (map[type]||[]).map(a => `<option value="${escB(String(a.id||''))}" data-libelle="${escB(a.libelle||a.numero||'—')}" data-unite="${escB(a.unite||'')}">${escB(a.libelle||a.numero||'—')}</option>`).join('');
+  // Rouleaux : en bobines entières ou en films (vignettes) ; le reste dans l'unité du stock.
+  document.getElementById('rUnite').innerHTML = (estRouleau(type) ? ['BOBINE','UNITE'] : ['UNITE','CARTON','BOBINE','BOITE'])
+    .map(u => `<option value="${u}">${u}${estRouleau(type) && u==='UNITE' ? (type==='vignette' ? ' (vignettes)' : ' (films)') : ''}</option>`).join('');
+}
+function onReapproArticle(){
+  const opt = document.getElementById('rArticle').selectedOptions[0];
+  if (opt && opt.value && !estRouleau(document.getElementById('rType').value))
+    document.getElementById('rUnite').value = normaliserUnite(opt.dataset.unite);
+}
+async function ajouterLigneReappro(){
+  const al = document.getElementById('alertReappro'); al.innerHTML = '';
+  if (!document.getElementById('rSite').value) { afficherAlerte('alertReappro', 'Choisissez d\'abord le site qui fournit.', 'danger'); return; }
+  const type = document.getElementById('rType').value;
+  const opt  = document.getElementById('rArticle').selectedOptions[0];
+  if (!opt || !opt.value) { afficherAlerte('alertReappro', 'Sélectionnez un article.', 'danger'); return; }
+  const qte = parseInt(document.getElementById('rQte').value) || 0;
+  if (qte < 1) { afficherAlerte('alertReappro', 'Quantité : au moins 1.', 'danger'); return; }
+  lignesReappro.push({type, article_id: opt.value, libelle: opt.dataset.libelle || opt.text, quantite: qte, unite: document.getElementById('rUnite').value});
+  if (!await verifierReappro()) lignesReappro.pop();
+  renderReappro();
+}
+// Contrôle serveur des lignes et disponible chez le site (rappelé au changement de dépôt ou de site).
+async function verifierReappro(){
+  const site = document.getElementById('rSite').value;
+  if (!lignesReappro.length || !site) { lignesReappro.forEach(l => { delete l.dispo; }); renderReappro(); return true; }
+  const d = await ap({action:'reappro_dispo', depot_id: document.getElementById('rDepot').value, site_source_id: site,
+                      lignes: JSON.stringify(lignesReappro)});
+  if (!d.success) { afficherAlerte('alertReappro', d.message, 'danger'); return false; }
+  document.getElementById('alertReappro').innerHTML = '';
+  (d.data||[]).forEach((x, i) => Object.assign(lignesReappro[i], {dispo: x.dispo, qteSite: x.quantite, uniteSite: x.unite}));
+  renderReappro();
+  return true;
+}
+function renderReappro(){
+  const tb = document.getElementById('reapproBody');
+  if (!lignesReappro.length) { tb.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:18px;color:var(--muted);font-size:13px">Aucun article ajouté</td></tr>'; return; }
+  tb.innerHTML = lignesReappro.map((l, i) => {
+    const manque = l.dispo !== undefined && l.dispo < l.qteSite;
+    const dispo  = l.dispo === undefined ? '—'
+      : `<span style="font-weight:700;color:${manque ? '#b91c1c' : '#15803d'}">${l.dispo} ${escB(l.uniteSite)}</span>`
+        + (manque ? `<div style="font-size:11.5px;color:#b91c1c">${l.qteSite} ${escB(l.uniteSite)} demandé(s)</div>` : '');
+    return `<tr style="background:${i%2?'#f8f9fa':'white'}">
+      <td style="padding:9px 13px;font-size:13px;font-weight:600">${escB(l.libelle)}</td>
+      <td style="padding:9px 13px;text-align:center;font-weight:800">${l.quantite} <span style="font-size:12px;color:var(--muted)">${escB(l.unite)}</span></td>
+      <td style="padding:9px 13px;text-align:center;font-size:13px">${dispo}</td>
+      <td style="padding:4px;text-align:center"><button onclick="lignesReappro.splice(${i},1);renderReappro()" aria-label="Retirer la ligne" style="background:#FEE2E2;color:#991B1B;border:none;border-radius:6px;padding:3px 8px;cursor:pointer;font-size:12px">✕</button></td>
+    </tr>`;
+  }).join('');
+}
+async function envoyerReappro(btn){
+  if (!lignesReappro.length) { afficherAlerte('alertReappro', 'Ajoutez au moins un article.', 'danger'); return; }
+  if (!document.getElementById('rSite').value) { afficherAlerte('alertReappro', 'Choisissez le site qui fournit.', 'danger'); return; }
+  btn.disabled = true;
+  const d = await ap({action:'reappro_depot', depot_id: document.getElementById('rDepot').value,
+                      site_source_id: document.getElementById('rSite').value,
+                      note: document.getElementById('rNote').value, lignes: JSON.stringify(lignesReappro)});
+  btn.disabled = false;
+  if (d.success) { toast(d.message, 'success'); fermer('Reappro'); setTimeout(() => location.reload(), 900); }
+  else afficherAlerte('alertReappro', d.message, 'danger');
+}
+async function annulerReappro(id, num){
+  const motif = prompt(`Annuler le réapprovisionnement ${num} ? Rien ne quittera le site fournisseur.\n\nMotif (obligatoire) :`);
+  if (motif === null) return;
+  if (!motif.trim()) { toast('Le motif est obligatoire.', 'danger'); return; }
+  const d = await ap({action:'annuler', cmd_id: id, motif: motif.trim()});
+  toast(d.message, d.success ? 'success' : 'danger');
+  if (d.success) setTimeout(() => location.reload(), 900);
+}
+
 // ── Nouvelle commande
 function onTypeChange(){
   const type=document.getElementById('aType').value;
@@ -4593,8 +5086,9 @@ async function ouvrirBobines(cmdId, numCmd, lecture){
       </div>`;
       continue;
     }
-    html += `<div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:10px" data-ligne="${l.id}" data-type="${escB(lg.type||'')}" data-libelle="${escB(l.libelle||'')}" data-cible="${lg.films}" data-fb="${lg.films_bobine}" data-mm="${lg.manque_max}" data-mot="${mot}" data-inter="${lg.inter_site?1:0}">
-      ${lg.inter_site ? `<div style="font-size:12px;color:#5B21B6;margin-bottom:6px">Bobines de <strong>${escB(lg.source_nom||'')}</strong> (en stock ou entamées, hors points pas encore validés). Vous pouvez céder moins que demandé, ou tout ce qu'il faut pour couvrir la demande, sans rouleau inutile. Les quantités sont les films restants.</div>` : ''}
+    html += `<div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:10px" data-ligne="${l.id}" data-type="${escB(lg.type||'')}" data-libelle="${escB(l.libelle||'')}" data-cible="${lg.films}" data-fb="${lg.films_bobine}" data-mm="${lg.manque_max}" data-mot="${mot}" data-inter="${lg.inter_site?1:0}" data-depot="${lg.depot_id||''}" data-depot-nom="${escB(lg.depot_nom||'')}">
+      ${lg.inter_site ? `<div style="font-size:12px;color:#5B21B6;margin-bottom:6px">Bobines de <strong>${escB(lg.source_nom||'')}</strong> (en stock ou entamées, hors points pas encore validés). Vous pouvez céder moins que demandé, ou tout ce qu'il faut pour couvrir la demande, sans rouleau inutile. Les quantités sont les films restants.</div>`
+        : `<div style="font-size:12px;color:#075985;margin-bottom:6px">Bobines en stock à <strong>${escB(lg.depot_nom||'')}</strong></div>`}
       <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${escB(l.libelle)}</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Demandé : <strong>${demande}</strong> · type ${escB(lg.type||'?')}</div>
       ${lg.motif_refaire ? `<div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:8px 10px;margin-bottom:8px">
@@ -4611,7 +5105,9 @@ async function ouvrirBobines(cmdId, numCmd, lecture){
           ${b.qte_initiale < lg.films_bobine ? `<span style="color:var(--muted);font-size:12px">(initiale ${b.qte_initiale})</span>` : ''}
         </label>`).join('')}</div>
         <div class="bob-vide" style="display:none;font-size:12.5px;color:var(--muted);padding:6px 2px">Aucune bobine ne correspond.</div>`
-        : `<div style="font-size:13px;color:var(--danger-d)">${lg.inter_site ? 'Aucune bobine de ce type disponible sur ce site.' : 'Aucune bobine de ce type en stock à l\'entrepôt.'}</div>`}
+        : `<div style="font-size:13px;color:var(--danger-d)">${lg.inter_site ? 'Aucune bobine de ce type disponible sur ce site.'
+            : (lg.hors_depot ? `Cette ligne part de ${escB(lg.depot_nom||'')} : ses bobines y sont choisies par le GSB ou le gestionnaire de stock.`
+            : `Aucune bobine de ce type en stock à ${escB(lg.depot_nom||'')}.`)}</div>`}
       <div class="somme-bob" style="font-size:12.5px;margin-top:8px"></div>
       <div class="msg-bob" style="font-size:12.5px;margin-top:6px"></div>
     </div>`;
@@ -4740,12 +5236,13 @@ async function scanTraiter(brut){
   // Pas proposée : le serveur dit pourquoi.
   const r = await ap({action:'scan_bobine', numero: lu.numero}).catch(() => ({success:false, message:'Vérification impossible : connexion perdue.'}));
   if (!r.success) { scanMessage('erreur', escB(r.message)); return; }
-  const b = r.data, types = [...document.querySelectorAll('#lignesBobines [data-ligne]')].map(x => x.dataset.type);
+  const b = r.data, blocs = [...document.querySelectorAll('#lignesBobines [data-ligne]')], types = blocs.map(x => x.dataset.type);
   const inter = !!document.querySelector('#lignesBobines [data-inter="1"]');
   let pourquoi;
   if (b.reservee_pour)                         pourquoi = `déjà réservée pour la commande ${escB(b.reservee_pour)}`;
   else if (!types.includes(b.type_code))       pourquoi = `format ${escB(b.type_code)}, alors que cette commande demande ${escB([...new Set(types)].join(', ') || '?')}`;
-  else if (!inter && !b.a_entrepot)            pourquoi = `elle est sur le site ${escB(b.lieu)}, pas à l'entrepôt`;
+  else if (!inter && !blocs.some(x => x.dataset.type === b.type_code && x.dataset.depot === String(b.depot_id)))
+    pourquoi = `elle est à ${escB(b.lieu)}, alors que cette commande la prend à ${escB([...new Set(blocs.filter(x => x.dataset.type === b.type_code).map(x => x.dataset.depotNom))].join(', ') || '?')}`;
   else if (b.statut !== 'en_stock' && !inter)  pourquoi = `statut « ${escB(b.statut)} » : seules les bobines en stock sont proposées`;
   else                                          pourquoi = `elle n'est pas disponible pour cette commande (${escB(b.lieu)}, ${escB(b.statut)})`;
   scanMessage('erreur', `<strong>${escB(b.numero)}</strong> n'est pas proposée : ${pourquoi}.`);

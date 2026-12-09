@@ -224,7 +224,8 @@ function cis_libelle_sorties(array $sorties): string {
 
 /** Le site est-il un dépôt (entrepôt, magasin) ? Seul un dépôt suit le stock central des articles. */
 function cis_est_depot(int $site_id): bool {
-    return in_array(db_fetch_value("SELECT type FROM sites WHERE id=?", [$site_id]), ['entrepot', 'magasin'], true);
+    static $memo = [];   // appelé pour chaque ligne de la liste des commandes
+    return $memo[$site_id] ??= in_array(db_fetch_value("SELECT type FROM sites WHERE id=?", [$site_id]), ['entrepot', 'magasin'], true);
 }
 
 /** Utilisateurs coordinateurs actifs d'un site. */
