@@ -160,7 +160,7 @@ function cflux_verifier_prete(int $cmd_id): bool {
     $livreur = cflux_livreur_actif();
     $autor   = !$livreur && cflux_autorisation_active();
     foreach (users_fonction(FONCTION_MAGASIN) as $uid)
-        notif_create('info', "🚚 Commande {$cmd['numero_commande']} prête à enlever$ou",
+        notif_create('info', "🚚 Commande {$cmd['numero_commande']} " . ($livreur ? 'prête à enlever' : 'prête à expédier') . $ou,
             $livreur ? "Toutes les lignes sont préparées : désignez le livreur."
                      : ($autor ? "Toutes les lignes sont préparées : expédiez-la dès que l'Administration aura autorisé l'enlèvement (vous serez prévenu)."
                                : "Toutes les lignes sont préparées : vous pouvez l'expédier."),
@@ -298,6 +298,14 @@ function cflux_attend_autorisation(array $cmd): bool {
 /** SQL : commande prête soumise à l'accord (livreur désigné, ou étape livreur en attente). */
 function cflux_sql_a_autoriser(string $c = 'c'): string {
     return "$c.statut='prete_enlevement'" . (cflux_livreur_actif() ? " AND $c.livreur_id IS NOT NULL" : '');
+}
+
+/**
+ * Commandes que le gestionnaire de stock peut expédier lui-même (étape
+ * livreur en attente) : prêtes, et autorisées si l'étape d'accord existe.
+ */
+function cflux_sql_a_expedier(string $c = 'c'): string {
+    return "$c.statut='prete_enlevement'" . (cflux_autorisation_active() ? " AND $c.enlevement_autorise_at IS NOT NULL" : '');
 }
 
 /** L'enlèvement peut-il avoir lieu ? (accord donné, ou étape absente de la base) */

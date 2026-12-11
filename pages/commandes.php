@@ -2252,6 +2252,11 @@ elseif ($f_site)  { $where[] = 'c.site_id=?'; $params[] = $f_site; }
 if ($f_statut === 'a_autoriser') {
     $where[] = $autor_actif ? cflux_sql_a_autoriser('c') . " AND c.enlevement_autorise_at IS NULL AND c.enlevement_refuse_at IS NULL" : '1=0';
 }
+// « À expédier » : sans livreur, prête et autorisée (ou sans étape
+// d'accord) : le clic du gestionnaire de stock la fait partir.
+elseif ($f_statut === 'a_expedier') {
+    $where[] = $flux_ok && !$livreur_ok ? cflux_sql_a_expedier('c') : '1=0';
+}
 // « En livraison » (tuile) : en route et livrées, à réceptionner.
 elseif ($f_statut === 'livraison') { $where[] = "c.statut IN ('en_cours_livraison','livree_site')"; }
 elseif ($f_statut) { $where[] = 'c.statut=?';  $params[] = $f_statut; }
@@ -2554,7 +2559,8 @@ $kpi_row = db_fetch_one(
             SUM(CASE WHEN c.statut='modification_demandee' THEN 1 ELSE 0 END) AS a_corriger,
             SUM(CASE WHEN c.statut='en_attente_livraison' THEN 1 ELSE 0 END) AS a_preparer,
             SUM(CASE WHEN c.statut='prete_enlevement' THEN 1 ELSE 0 END) AS pretes,
-            " . ($autor_actif ? "SUM(CASE WHEN " . cflux_sql_a_autoriser('c') . " AND c.enlevement_autorise_at IS NULL AND c.enlevement_refuse_at IS NULL THEN 1 ELSE 0 END)" : "0") . " AS a_autoriser
+            " . ($autor_actif ? "SUM(CASE WHEN " . cflux_sql_a_autoriser('c') . " AND c.enlevement_autorise_at IS NULL AND c.enlevement_refuse_at IS NULL THEN 1 ELSE 0 END)" : "0") . " AS a_autoriser,
+            " . ($flux_ok && !$livreur_ok ? "SUM(CASE WHEN " . cflux_sql_a_expedier('c') . " THEN 1 ELSE 0 END)" : "0") . " AS a_expedier
      FROM commandes c
      WHERE ".implode(' AND ',$where_kpi),
     $params_kpi
@@ -2567,6 +2573,7 @@ $kpi = [
     'a_preparer'     => (int)($kpi_row['a_preparer'] ?? 0),
     'pretes'         => (int)($kpi_row['pretes'] ?? 0),
     'a_autoriser'    => (int)($kpi_row['a_autoriser'] ?? 0),
+    'a_expedier'     => (int)($kpi_row['a_expedier'] ?? 0),
 ];
 
 // ── Export PDF (Dompdf — pas de URL navigateur, couleurs marque, signatures)
@@ -3151,6 +3158,13 @@ include __DIR__ . '/../templates/header.php';
 // « À valider » / « À préparer » lui laissaient croire qu'il devait agir.
 $lbl_attente = $is_coord ? 'En attente de validation' : 'À valider';
 $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
+// Commande prête : un seul nom pour le badge, la tuile et le filtre. Sans
+// livreur, c'est le gestionnaire de stock qui l'expédie : le badge disait
+// « Prête à enlever », un statut introuvable dans le filtre.
+$lbl_prete   = $is_coord ? 'Prête à partir' : ($livreur_ok ? 'Prête à enlever' : 'Prête à expédier');
+$lbl_pretes  = $is_coord ? 'Prêtes à partir' : ($livreur_ok ? 'Prêtes à enlever' : 'Prêtes à expédier');
+// Filtre « À expédier » : pour qui expédie lui-même (étape livreur en attente).
+$filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
 ?>
 <?php if ($liv_vue):
     // À récupérer : seulement ce que l'Administration a autorisé.
@@ -3300,7 +3314,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
   </div>
   <div class="step s-attente" onclick="filtrer('prete_enlevement')">
     <div class="s-num"><?= $kpi['pretes'] ?></div>
-    <div class="s-lbl"><i class="ph ph-package" aria-hidden="true"></i> Prête à enlever</div>
+    <div class="s-lbl"><i class="ph ph-package" aria-hidden="true"></i> <?= $lbl_pretes ?></div>
   </div>
   <div class="step s-livraison" onclick="filtrer('livraison')">
     <div class="s-num"><?= $kpi['en_cours'] ?></div>
@@ -3326,7 +3340,10 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
   <?php if ($flux_ok): /* étape où le gestionnaire agit : expédier ou désigner le livreur */ ?>
   <div class="step s-valide" onclick="filtrer('prete_enlevement')">
     <div class="s-num"><?= $kpi['pretes'] ?></div>
-    <div class="s-lbl"><i class="ph ph-package" aria-hidden="true"></i> <?= $is_coord ? 'Prêtes à partir' : ($livreur_ok ? 'Prêtes à enlever' : 'Prêtes à expédier') ?></div>
+    <div class="s-lbl"><i class="ph ph-package" aria-hidden="true"></i> <?= $lbl_pretes ?></div>
+    <?php if ($filtre_a_expedier && $kpi['a_expedier'] > 0): ?>
+    <div class="s-sous" style="color:#15803d" onclick="event.stopPropagation();filtrer('a_expedier')">dont <?= $kpi['a_expedier'] ?> à expédier</div>
+    <?php endif; ?>
     <?php if ($autor_actif && !$is_coord && $kpi['a_autoriser'] > 0): ?>
     <div class="s-sous">dont <?= $kpi['a_autoriser'] ?> à autoriser</div>
     <?php endif; ?>
@@ -3362,7 +3379,8 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
       <?php endif; ?>
       <option value="en_attente_livraison" <?= $f_statut==='en_attente_livraison'?'selected':'' ?>>📋 <?= $lbl_prepa ?></option>
       <?php if($flux_ok): ?>
-      <option value="prete_enlevement" <?= $f_statut==='prete_enlevement'?'selected':'' ?>>📦 <?= $livreur_ok ? 'Prête à enlever' : 'Prête à expédier' ?></option>
+      <option value="prete_enlevement" <?= $f_statut==='prete_enlevement'?'selected':'' ?>>📦 <?= $lbl_prete ?></option>
+      <?php if($filtre_a_expedier): ?><option value="a_expedier" <?= $f_statut==='a_expedier'?'selected':'' ?>>🚀 À expédier (prête<?= $autor_actif ? ' et autorisée' : '' ?>)</option><?php endif; ?>
       <?php if($autor_actif): ?><option value="a_autoriser" <?= $f_statut==='a_autoriser'?'selected':'' ?>>🔐 Enlèvement à autoriser</option><?php endif; ?>
       <?php endif; ?>
       <option value="livraison" <?= $f_statut==='livraison'?'selected':'' ?>>🚚 En livraison (en route et livrées)</option>
@@ -3444,7 +3462,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
                   // Sortie diverse pas encore acceptée par le site fournisseur.
                   $_a_accepter = $_inter && $cmd['statut'] === 'en_attente_livraison' && empty($cmd['accepte_at']); ?>
             <span class="st-badge st-<?= $cmd['statut'] ?>">
-              <?= ['en_attente'=>'⏳ '.$lbl_attente,'modification_demandee'=>'✏️ À corriger','en_attente_livraison'=>'<i class="ph ph-clipboard-text" aria-hidden="true"></i> '.$lbl_prepa,'en_cours_livraison'=>'<i class="ph ph-truck" aria-hidden="true"></i> En livraison','prete_enlevement'=>'<i class="ph ph-package" aria-hidden="true"></i> Prête à enlever','livree_site'=>'<i class="ph ph-hand-arrow-down" aria-hidden="true"></i> Livrée','recu'=>'<i class="ph ph-check-circle" aria-hidden="true"></i> Reçu','livre'=>'<i class="ph ph-check-circle" aria-hidden="true"></i> Servie','rejete'=>'<i class="ph ph-x-circle" aria-hidden="true"></i> Rejeté','annule'=>'Annulé'][$cmd['statut']] ?? $cmd['statut'] ?>
+              <?= ['en_attente'=>'⏳ '.$lbl_attente,'modification_demandee'=>'✏️ À corriger','en_attente_livraison'=>'<i class="ph ph-clipboard-text" aria-hidden="true"></i> '.$lbl_prepa,'en_cours_livraison'=>'<i class="ph ph-truck" aria-hidden="true"></i> En livraison','prete_enlevement'=>'<i class="ph ph-package" aria-hidden="true"></i> '.$lbl_prete,'livree_site'=>'<i class="ph ph-hand-arrow-down" aria-hidden="true"></i> Livrée','recu'=>'<i class="ph ph-check-circle" aria-hidden="true"></i> Reçu','livre'=>'<i class="ph ph-check-circle" aria-hidden="true"></i> Servie','rejete'=>'<i class="ph ph-x-circle" aria-hidden="true"></i> Rejeté','annule'=>'Annulé'][$cmd['statut']] ?? $cmd['statut'] ?>
             </span>
             <?php if($flux_ok && $cmd['statut']==='en_attente_livraison' && !$_a_accepter && (int)$cmd['nb_a_preparer'] > 0): ?>
             <div style="font-size:11.5px;margin-top:4px;color:<?= (int)$cmd['nb_prepares'] === (int)$cmd['nb_a_preparer'] ? '#15803d' : '#b45309' ?>">Préparation : <?= (int)$cmd['nb_prepares'] ?> / <?= (int)$cmd['nb_a_preparer'] ?> ligne<?= (int)$cmd['nb_a_preparer'] > 1 ? 's' : '' ?></div>
@@ -3458,7 +3476,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <?php elseif($flux_ok && !$livreur_ok && $cmd['statut']==='en_cours_livraison'): ?>
             <div style="font-size:11.5px;margin-top:4px;color:#334155;font-weight:600" title="Étape livreur en attente : le site réceptionne sans attendre la confirmation du livreur.">Livreur : <?= h($cmd['livreur_nom'] ?: '—') ?> · réception directe par le site</div>
             <?php elseif($flux_ok && !$livreur_ok && $cmd['statut']==='prete_enlevement'): ?>
-            <div style="font-size:11.5px;margin-top:4px;color:#334155;font-weight:600">À expédier par le gestionnaire de stock<?= $cmd['livreur_nom'] ? ' (livreur ' . h($cmd['livreur_nom']) . ' retiré à l\'expédition)' : '' ?></div>
+            <div style="font-size:11.5px;margin-top:4px;color:#334155;font-weight:600"><?= cflux_enlevement_autorise($cmd) ? 'À expédier par le gestionnaire de stock' : 'Expédiée par le gestionnaire de stock après l\'accord' ?><?=$cmd['livreur_nom'] ? ' (livreur ' . h($cmd['livreur_nom']) . ' retiré à l\'expédition)' : '' ?></div>
             <?php elseif($flux_ok && in_array($cmd['statut'], ['prete_enlevement','en_cours_livraison','livree_site'], true)): ?>
             <div style="font-size:11.5px;margin-top:4px;color:<?= $cmd['livreur_nom'] ? '#334155' : '#b45309' ?>;font-weight:600"><?= $cmd['livreur_nom'] ? 'Livreur : ' . h($cmd['livreur_nom']) : 'Livreur à désigner' ?></div>
             <?php endif; ?>
@@ -3479,7 +3497,7 @@ $lbl_prepa   = $is_coord ? 'En préparation' : 'À préparer';
             <?php elseif($cmd['statut']==='en_attente_livraison' && (int)$cmd['nb_lignes_bobine'] > 0 && cmdbob_actif()): ?>
             <!-- Le statut reste « À préparer » jusqu'à l'expédition : on montre où en sont les bobines. -->
             <div style="font-size:11.5px;margin-top:4px;color:<?= $bob_a_choisir ? '#b45309' : '#15803d' ?>">
-              <?= $bob_a_choisir ? "Bobines à choisir" . ($_inter ? " par le site fournisseur" : "") . " : $bob_a_choisir ligne" . ($bob_a_choisir > 1 ? 's' : '') : ($_inter ? 'Bobines choisies, prête à enlever' : 'Bobines choisies, prête à expédier') ?>
+              <?= $bob_a_choisir ? "Bobines à choisir" . ($_inter ? " par le site fournisseur" : "") . " : $bob_a_choisir ligne" . ($bob_a_choisir > 1 ? 's' : '') : ($_inter && $livreur_ok ? 'Bobines choisies, prête à enlever' : 'Bobines choisies, prête à expédier') ?>
             </div>
             <?php endif; ?>
             <?php if($n_ec = (int)($ecarts_ouverts[$cmd['id']] ?? 0)): ?>
