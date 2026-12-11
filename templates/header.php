@@ -1160,6 +1160,28 @@ $unread = count($notifs);
         require_once __DIR__ . '/../includes/groupes_config.php';
     }
     $groupe_actif = $_SESSION['groupe_actif'] ?? null;
+    // Page ouverte par un lien direct (favori, adresse tapée, notification) :
+    // le groupe mémorisé est celui choisi en dernier depuis l'Accueil, pas
+    // forcément celui de la page — on affichait alors le menu Administration
+    // sur un écran de Rapports. Si la page n'est pas dans le groupe mémorisé,
+    // on bascule sur le groupe accessible qui la contient. Une page hors menu
+    // (fiche, profil…) garde le groupe en cours.
+    $ap_menu = $active_page ?? '';
+    if ($ap_menu !== '' && $ap_menu !== 'accueil') {
+        $dans_groupe = function (string $slug) use ($ap_menu): bool {
+            foreach (get_groupe_nav_items($slug) as $it)
+                if (in_array($ap_menu, $it['active_keys'] ?? [], true)) return true;
+            return false;
+        };
+        if (!$groupe_actif || !$dans_groupe($groupe_actif)) {
+            foreach (array_keys(get_groupes_utilisateur()) as $slug_menu) {
+                if ($dans_groupe($slug_menu)) {
+                    $groupe_actif = $_SESSION['groupe_actif'] = $slug_menu;
+                    break;
+                }
+            }
+        }
+    }
     ?>
 
     <!-- ── Bouton Accueil — toujours visible ── -->
