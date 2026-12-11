@@ -2409,10 +2409,17 @@ foreach($points as $p):
           <input type="date" name="au" value="<?= h($pj_exp_au) ?>" class="form-control" style="<?= $pje_champ ?>">
         </label>
       </div>
+      <div data-pje="semaine mois" style="margin-bottom:12px">
+        <div style="font-size:12px;font-weight:600;margin-bottom:5px">Format</div>
+        <div class="pje-periodes" role="radiogroup" aria-label="Format du fichier" style="margin-bottom:0">
+          <label><input type="radio" name="format" value="xlsx" onchange="pjeChoix()" checked><span>Excel</span></label>
+          <label><input type="radio" name="format" value="pdf" onchange="pjeChoix()"><span>PDF, un site</span></label>
+        </div>
+      </div>
       <p id="pjeContenu" style="font-size:12px;color:#475569;margin:0 0 12px"></p>
       <?php if($role_slug_pj !== 'coordinateur_site'): ?>
       <label style="font-size:12px;font-weight:600;display:block;margin-bottom:12px">Site
-        <select name="site" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white">
+        <select name="site" onchange="pjeChoix()" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white">
           <option value="0">Tous les sites</option>
           <?php foreach($sites_list as $s): ?>
           <option value="<?= $s['id'] ?>" <?= $f_site===(int)$s['id']?'selected':'' ?>><?= h($s['nom']) ?></option>
@@ -2420,7 +2427,7 @@ foreach($points as $p):
         </select>
       </label>
       <?php endif; ?>
-      <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:6px">
+      <label id="pjeSansPoint" style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:6px">
         <input type="checkbox" name="sans_point" value="1" checked> Lister aussi les sites sans point
       </label>
       <label style="font-size:13px;display:flex;gap:8px;align-items:center">
@@ -2429,7 +2436,7 @@ foreach($points as $p):
     </div>
     <div class="mfoot">
       <button class="btn btn-secondary" type="button" onclick="document.getElementById('mExportPj').classList.remove('open')">Annuler</button>
-      <button class="btn btn-primary" type="submit"><i class="ph ph-download-simple" aria-hidden="true"></i> Télécharger l'Excel</button>
+      <button class="btn btn-primary" type="submit" id="pjeTelecharger"><i class="ph ph-download-simple" aria-hidden="true"></i> <span>Télécharger l'Excel</span></button>
     </div>
     </form>
   </div>
@@ -2465,7 +2472,22 @@ function pjeChoix(){
     const o = {weekday:'short', day:'2-digit', month:'2-digit'};
     sem.textContent = 'Du ' + lun.toLocaleDateString('fr-FR', o) + ' au ' + dim.toLocaleDateString('fr-FR', o);
   }
-  document.getElementById('pjeContenu').textContent = {
+  // PDF : semaine ou mois, un seul site (celui du coordinateur, ou choisi).
+  const fmtR = f.querySelector('input[name=format]:checked');
+  const pdf  = (per === 'semaine' || per === 'mois') && fmtR && fmtR.value === 'pdf';
+  try { if (fmtR && !fmtR.disabled) localStorage.setItem('pjExportFormat', fmtR.value); } catch(e) {}
+  const selSite = f.querySelector('select[name=site]');
+  const sansSite = pdf && selSite && selSite.value === '0';
+  document.getElementById('pjeSansPoint').style.display = pdf ? 'none' : 'flex';
+  const btn = document.getElementById('pjeTelecharger');
+  btn.disabled = sansSite;
+  btn.querySelector('span').textContent = pdf ? 'Télécharger le PDF' : "Télécharger l'Excel";
+  document.getElementById('pjeContenu').textContent = sansSite
+    ? 'Le PDF porte sur un seul site : choisissez-le ci-dessous.'
+    : pdf ? {
+      semaine: 'PDF : chiffres clés de la semaine, production, jour par jour, films par bobine, PMMA, incidents et observations.',
+      mois:    'PDF : chiffres clés du mois, production, semaine par semaine, films par bobine, PMMA, incidents et observations.'
+    }[per] : {
     jour:    'Fichier : le point du jour.',
     semaine: 'Fichier : synthèse de la semaine, puis le détail par jour.',
     mois:    'Fichier : synthèse du mois, puis le détail par semaine et par jour.',
@@ -2478,6 +2500,10 @@ function pjeChoix(){
   try { per = localStorage.getItem('pjExportPeriode') || 'jour'; } catch(e) {}
   const r = document.querySelector('#mExportPj input[name=periode][value="' + per + '"]');
   if (r) r.checked = true;
+  let fmt = 'xlsx';
+  try { fmt = localStorage.getItem('pjExportFormat') || 'xlsx'; } catch(e) {}
+  const rf = document.querySelector('#mExportPj input[name=format][value="' + fmt + '"]');
+  if (rf) rf.checked = true;
   pjeChoix();
 })();
 </script>

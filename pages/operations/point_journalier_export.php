@@ -81,14 +81,20 @@ if ($is_coord && !$site_id) { http_response_code(403); exit('Aucun site ne vous 
 
 $avec_soumis     = !empty($_GET['soumis']);
 $avec_sans_point = !empty($_GET['sans_point']);
+// Un point soumis au superviseur est « en_attente_validation » (le statut
+// « soumis » n'existe pas : l'option ne ramenait rien).
+$statuts = $avec_soumis ? ['valide', 'en_attente_validation'] : ['valide'];
+
+// PDF hebdomadaire ou mensuel d'un site : même période, mêmes droits.
+if (($_GET['format'] ?? '') === 'pdf' && in_array($periode, ['semaine', 'mois'], true)) {
+    require __DIR__ . '/point_periode_pdf.php';
+    exit;
+}
 
 $dup_ok  = db_colonne_existe('op_points_journaliers', 'total_engins_duplicata');
 $post_ok = db_colonne_existe('op_points_journaliers', 'total_engins_postimmat');
 $sp_ok   = db_colonne_existe('op_points_journaliers', 'sans_production');
 
-// Un point soumis au superviseur est « en_attente_validation » (le statut
-// « soumis » n'existe pas : l'option ne ramenait rien).
-$statuts = $avec_soumis ? ['valide', 'en_attente_validation'] : ['valide'];
 $in_st   = implode(',', array_fill(0, count($statuts), '?'));
 
 $points = db_fetch_all(
