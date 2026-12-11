@@ -383,9 +383,16 @@ function _pj_msg_point_a_corriger(array $pt, bool $detail = true): string {
 }
 
 function _site_bloque_ecart(int $site_id, string $date_today): ?string {
+    // Une journée sans production confirmée par le superviseur ne fait
+    // bouger aucune bobine : le GSB n'a rien à y valider (aucune validation
+    // n'est créée pour elle). On regarde donc le dernier jour où le site a
+    // produit — un refus du GSB sur ce jour-là bloque toujours. Tant qu'elle
+    // n'est pas validée, elle suit le circuit ordinaire (brouillon à
+    // soumettre, attente du superviseur).
+    $sans_sp = _pj_sans_prod_ok() ? " AND NOT (COALESCE(sans_production,0)=1 AND statut='valide')" : "";
     $dernier_point = db_fetch_one(
         "SELECT date_point, statut, motif_rejet FROM op_points_journaliers
-         WHERE site_id=? AND date_point < ? AND type_point='point_18h'
+         WHERE site_id=? AND date_point < ? AND type_point='point_18h'$sans_sp
          ORDER BY date_point DESC LIMIT 1",
         [$site_id, $date_today]
     );
@@ -580,7 +587,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             // Commande livrée, pas encore réceptionnée : à faire en premier,
             // le chef de site peut la régler tout de suite.
             if ($cmd_rcp = _pj_commande_a_receptionner($site_id)) json_response(false, _pj_msg_reception($cmd_rcp));
-            $bloque = _site_bloque_ecart($site_id, $date_point);
+            // Journée sans production : aucun stock ne bouge, la validation
+            // des bobines par le GSB ne la concerne pas.
+            $bloque = $sans_prod ? null : _site_bloque_ecart($site_id, $date_point);
             if ($bloque) json_response(false, $bloque);
         }
 
@@ -1912,6 +1921,9 @@ include __DIR__ . '/../../templates/header.php';
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Réceptionnez d'abord la commande livrée"><i class="ph ph-lock" aria-hidden="true"></i> Commande à réceptionner</button>
   <?php elseif($stock_bloque): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed"><i class="ph ph-lock" aria-hidden="true"></i> Activité bloquée</button>
+  <?php if(_pj_sans_prod_ok()): ?>
+  <button class="btn btn-primary" onclick="openPointFormSansProd()"><i class="ph ph-moon" aria-hidden="true"></i> Déclarer une journée sans production</button>
+  <?php endif; ?>
   <?php else: ?>
   <button class="btn btn-primary" onclick="openPointForm()">+ Nouveau point journalier</button>
   <?php endif; ?>
@@ -1965,6 +1977,9 @@ include __DIR__ . '/../../templates/header.php';
   <div>
     <div style="font-weight:800;color:#991B1B;font-size:14px;margin-bottom:4px">Saisie de point journalier bloquée</div>
     <div style="color:#7F1D1D;font-size:13px"><?= h($stock_bloque_msg) ?></div>
+    <?php if(_pj_sans_prod_ok()): ?>
+    <div style="color:#7F1D1D;font-size:12.5px;margin-top:6px">Une journée sans production reste déclarable : elle ne fait bouger aucun stock.</div>
+    <?php endif; ?>
   </div>
 </div>
 <?php elseif($stock_bloque && $validation_matin): ?>
@@ -2944,9 +2959,22 @@ function onSansProdChange(){
   document.getElementById('sp-comment-req').style.display =
     document.getElementById('p-sp-motif').value === 'autre' ? '' : 'none';
 }
+// Activité bloquée par le GSB : seule une journée sans production (point
+// 18h, aucun stock déplacé) peut être déclarée — case cochée et verrouillée.
+function openPointFormSansProd(){
+  openPointForm();
+  document.getElementById('mPointTitre').textContent = 'Journée sans production';
+  const type = document.getElementById('p-type');
+  type.value = 'point_18h'; type.disabled = true;
+  const cb = document.getElementById('p-sans-prod');
+  cb.checked = true; cb.disabled = true;
+  onSansProdChange();
+}
 function openPointForm(){
   editPointId = null;
   resetPointForm();
+  document.getElementById('p-type').disabled = false;
+  const cbSp = document.getElementById('p-sans-prod'); if (cbSp) cbSp.disabled = false;
   document.getElementById('mPointTitre').textContent = 'Nouveau point journalier';
   document.getElementById('mPoint').classList.add('open');
   <?php if($role_slug_pj === 'coordinateur_site' && $user['site_id']): ?>
@@ -4147,6 +4175,8 @@ async function editPoint(id){
   const p = d.data.point;
   currentPointId = id;
   editPointId = id;
+  document.getElementById('p-type').disabled = false;
+  if (document.getElementById('p-sans-prod')) document.getElementById('p-sans-prod').disabled = false;
   document.getElementById('mPointTitre').textContent = p.statut === 'rejete'
     ? 'Corriger le point (modification demandée)' : 'Modifier le point journalier';
   // Champs généraux

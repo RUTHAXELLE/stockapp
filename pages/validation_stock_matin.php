@@ -1663,7 +1663,7 @@ $nb_total_bobines = count($coord_reajust_details);
 <!-- Sites sans point journalier -->
 <?php if(!empty($sites_en_attente) && $can_valider):
   $att_couleurs = ['rejete'=>'#B91C1C','brouillon'=>'#92400E','soumis'=>'#92400E',
-                   'import'=>'#1D4ED8','relancer'=>'#047857','aucun'=>'#64748B','autre'=>'#64748B']; ?>
+                   'import'=>'#1D4ED8','relancer'=>'#047857','aucun'=>'#64748B','autre'=>'#64748B','sans_prod'=>'#475569']; ?>
 <!-- Rubrique « en attente » : chaîne incomplète (point 18h non validé par le
      superviseur, ou import EMUCI absent). Aucun chiffre de stock : le statut. -->
 <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:14px 18px;margin-bottom:16px">

@@ -24,8 +24,9 @@ require_once __DIR__ . '/audit.php';
 
 // ── Point 18h d'un site pour une date (unique : uq_site_date_type).
 function vsm_point_18h(int $site_id, string $date): ?array {
+    $sp = db_colonne_existe('op_points_journaliers', 'sans_production') ? ', sans_production' : ', 0 AS sans_production';
     return db_fetch_one(
-        "SELECT id, statut, motif_rejet FROM op_points_journaliers
+        "SELECT id, statut, motif_rejet$sp FROM op_points_journaliers
           WHERE site_id=? AND date_point=? AND type_point='point_18h'",
         [$site_id, $date]
     );
@@ -230,6 +231,10 @@ function vsm_calculer(int $site_id, string $date, ?bool $reconstituer = null): a
 //    code (pour les actions proposées) et libellé (rubrique « en attente »).
 function vsm_attente(?array $point, ?string $import): array {
     if (!$point) return ['code' => 'aucun', 'libelle' => 'Aucun point 18h'];
+    // Journée sans production confirmée : aucune bobine n'a bougé, rien à
+    // comparer ni à valider — le site n'est pas bloqué pour autant.
+    if (!empty($point['sans_production']) && $point['statut'] === 'valide')
+        return ['code' => 'sans_prod', 'libelle' => "Journée sans production : rien à valider, le site n'est pas bloqué"];
     $motif = trim((string)($point['motif_rejet'] ?? ''));
     return match ($point['statut']) {
         'brouillon' => $motif !== ''
