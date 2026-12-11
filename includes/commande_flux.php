@@ -20,6 +20,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/commande_bobines.php';
 require_once __DIR__ . '/reception_commande.php';
 require_once __DIR__ . '/commande_inter_site.php';
+require_once __DIR__ . '/pmma_cartons.php';
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/audit.php';
 require_once __DIR__ . '/app_parametres.php';
@@ -424,6 +425,8 @@ function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): s
             throw new CfluxEnlevementBloque("Stock insuffisant pour « {$l['libelle']} » à $dep_nom : $dispo disponible(s), $besoin requis.");
         // Stock central (articles) : seulement pour un dépôt, pas pour un site.
         rcp_mouvement($l, $dep, -$q, cis_est_depot($dep));
+        // Cartons de PMMA numérotés réservés à la préparation : en transit.
+        pmc_expedier($cmd, $l, $dep, (int)$user['id']);
         $depots[$dep] = true;
     }
 

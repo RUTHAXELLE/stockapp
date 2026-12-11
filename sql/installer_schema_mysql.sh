@@ -117,7 +117,8 @@ FICHIERS="stockapp.sql demandes_internes_mysql.sql agents_mysql.sql achats_mysql
  migration_rapport_info_endommage_mysql.sql
  migration_point_elements_modif_mysql.sql
  migration_commandes_autorisation_enlevement_mysql.sql
- migration_app_parametres_mysql.sql"
+ migration_app_parametres_mysql.sql
+ migration_pmma_cartons_mysql.sql migration_pmma_cartons_utilisation_mysql.sql"
 
 echo "==> Installation du schéma dans $DB_NAME@$DB_HOST"
 for f in $FICHIERS; do
@@ -154,6 +155,7 @@ verif "équipements : utilisateur (agent de l'annuaire), clé étrangère et ind
 verif "sites : point généré depuis OptoPlate (point_auto_depuis)" "SELECT COUNT(*) = 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'sites' AND column_name = 'point_auto_depuis'"
 verif "droit Vue exécutive (PDG) pour chaque rôle" "SELECT COUNT(*) = (SELECT COUNT(*) FROM roles) FROM permissions WHERE module = 'pdg_overview'"
 verif "réglages de l'application (étape livreur des commandes)" "SELECT COUNT(*) = 1 FROM app_parametres WHERE cle = 'commandes_livreur'"
+verif "cartons de PMMA numérotés : registre, utilisation, décompte par point" "SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('pmma_fournisseurs','pmma_cartons','pmma_cartons_mouvements','pmma_cartons_conso')) = 4 AND (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND ((table_name = 'pmma_cartons' AND column_name IN ('restant','ouvert_at','ouvert_par')) OR (table_name = 'pmma_cartons_mouvements' AND column_name IN ('quantite','point_id')))) = 5"
 [ "$ECHEC" = "0" ] && echo "==> Schéma complet." || { echo "==> Schéma INCOMPLET : ne pas continuer."; exit 1; }
 
 if [ "$AVEC_DEMO" = "1" ]; then

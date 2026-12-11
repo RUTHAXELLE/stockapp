@@ -16,6 +16,7 @@ require_once __DIR__ . '/../includes/audit.php';
 require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/notifications.php';
 require_once __DIR__ . '/../includes/referentiels.php';
+require_once __DIR__ . '/../includes/pmma_cartons.php';
 
 require_auth();
 $user       = current_user();
@@ -185,8 +186,92 @@ $import_result = import_apres_envoi($import_result, 'pmma');   // Post/Redirect/
 // ── AJAX (Entrée/Sortie manuelle — GSB/admin uniquement)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     header('Content-Type: application/json');
-    if (!$can_saisie) json_response(false, 'Accès refusé.');
     $action = $_POST['action'] ?? '';
+
+    // ── Journal d'un carton (lecture) : le coordinateur, ceux de son site.
+    if ($action === 'carton_journal') {
+        if (!pmc_pret()) json_response(false, 'Migration pmma_cartons non jouée sur cette base.');
+        $k = db_fetch_one("SELECT k.*, s.nom AS site_nom FROM pmma_cartons k JOIN sites s ON s.id = k.site_id WHERE k.id = ?",
+            [(int)($_POST['id'] ?? 0)]);
+        if (!$k || ($site_force && (int)$k['site_id'] !== $site_force)) json_response(false, 'Carton introuvable.');
+        json_response(true, '', [
+            'carton' => ['numero' => $k['numero'], 'type' => $k['type_pmma'], 'quantite' => (int)$k['quantite'],
+                         'site' => $k['site_nom'], 'statut' => PMC_STATUTS[$k['statut']] ?? $k['statut']],
+            'journal' => array_map(fn($m) => [
+                'quand' => date('d/m/Y H:i', strtotime($m['created_at'])), 'quoi' => PMC_MOUVEMENTS[$m['type']] ?? $m['type'],
+                'site' => $m['site_nom'], 'commande' => $m['numero_commande'], 'notes' => $m['notes'], 'par' => $m['par']],
+                pmc_journal((int)$k['id'])),
+        ]);
+    }
+
+    // ── Mise en utilisation d'un carton sur son site, ou annulation tant
+    //    qu'il est plein : coordinateur (son site) et gestionnaire de stock.
+    if ($action === 'carton_utiliser' || $action === 'carton_remettre') {
+        if (!$can_saisie && !($is_coord && $site_force)) json_response(false, 'Accès refusé.');
+        if (!pmc_util_pret()) json_response(false, 'Migration migration_pmma_cartons_utilisation.sql non jouée sur cette base.');
+        db_begin();
+        try {
+            if ($action === 'carton_utiliser') {
+                $k = pmc_mettre_en_utilisation(trim((string)($_POST['carton'] ?? '')), $site_force, (int)$user['id']);
+                $msg = "Carton {$k['numero']} mis en utilisation : le point journalier y prendra le PMMA {$k['type_pmma']} en premier.";
+                audit_log($user['id'], 'UPDATE', 'pmma', (int)$k['id'], "Carton PMMA {$k['numero']} mis en utilisation");
+            } else {
+                $k = pmc_remettre_scelle((int)($_POST['carton'] ?? 0), $site_force, (int)$user['id']);
+                $msg = "Carton {$k['numero']} remis en stock, scellé.";
+                audit_log($user['id'], 'UPDATE', 'pmma', (int)$k['id'], "Carton PMMA {$k['numero']} remis en stock (mise en utilisation annulée)");
+            }
+            db_commit();
+        } catch (InvalidArgumentException $e) { db_rollback(); json_response(false, $e->getMessage()); }
+        catch (Exception $e) { db_rollback(); json_response(false, 'Erreur : ' . $e->getMessage()); }
+        json_response(true, $msg);
+    }
+
+    if (!$can_saisie) json_response(false, 'Accès refusé.');
+
+    // ── Entrée d'une plage de cartons numérotés : aperçu, puis enregistrement.
+    if ($action === 'carton_apercu' || $action === 'carton_entree') {
+        if (!pmc_pret()) json_response(false, 'Migration pmma_cartons non jouée sur cette base.');
+        $site_id = (int)($_POST['site_id'] ?? 0);
+        if (!$site_id) json_response(false, 'Choisissez le site qui reçoit les cartons.');
+        if (!$site_appro_ok($site_id)) json_response(false, "Le gestionnaire de stock n'approvisionne que l'entrepôt et le magasin.");
+        $premier = (string)($_POST['premier'] ?? '');
+        $dernier = (string)($_POST['dernier'] ?? '');
+        $notes   = mb_substr(trim((string)($_POST['notes'] ?? '')), 0, 150);
+        if (trim($premier) === '') json_response(false, 'Scannez ou saisissez le numéro du premier carton.');
+        $simuler = $action === 'carton_apercu';
+        db_begin();
+        try {
+            $r = pmc_entree($site_id, $premier, $dernier, $notes, (int)$user['id'], $simuler);
+            if ($simuler) { db_rollback(); json_response(true, '', $r); }
+            audit_log($user['id'], 'CREATE', 'pmma', null, "Entrée de {$r['nb']} carton(s) PMMA {$r['type']} ({$r['premier']}"
+                . ($r['nb'] > 1 ? " à {$r['dernier']}" : '') . ") : {$r['unites']} unités à {$r['site']}");
+            db_commit();
+        } catch (InvalidArgumentException $e) { db_rollback(); json_response(false, $e->getMessage()); }
+        catch (Exception $e) { db_rollback(); json_response(false, 'Erreur : ' . $e->getMessage()); }
+        json_response(true, "{$r['nb']} carton(s) enregistré(s) à {$r['site']} : {$r['unites']} unités de PMMA {$r['type']} ajoutées au stock.");
+    }
+
+    // ── Fournisseurs (préfixes des numéros de carton)
+    if ($action === 'fournisseur_ajouter') {
+        if (!pmc_pret()) json_response(false, 'Migration pmma_cartons non jouée sur cette base.');
+        $code = strtoupper(trim((string)($_POST['code'] ?? '')));
+        $nom  = trim((string)($_POST['nom'] ?? ''));
+        if (!preg_match('/^[A-Z]{2,5}$/', $code)) json_response(false, 'Le préfixe compte 2 à 5 lettres, sans accent (ex. FA).');
+        if ($nom === '' || mb_strlen($nom) > 150) json_response(false, 'Nom du fournisseur manquant ou trop long.');
+        if (db_fetch_value("SELECT 1 FROM pmma_fournisseurs WHERE code = ?", [$code])) json_response(false, "Le préfixe $code existe déjà.");
+        db_query("INSERT INTO pmma_fournisseurs (code, nom) VALUES (?,?)", [$code, $nom]);
+        audit_log($user['id'], 'CREATE', 'pmma', null, "Fournisseur de PMMA ajouté : $code — $nom");
+        json_response(true, "Fournisseur $code ajouté.");
+    }
+    if ($action === 'fournisseur_basculer') {
+        if (!pmc_pret()) json_response(false, 'Migration pmma_cartons non jouée sur cette base.');
+        $code = strtoupper(trim((string)($_POST['code'] ?? '')));
+        $f = db_fetch_one("SELECT * FROM pmma_fournisseurs WHERE code = ?", [$code]);
+        if (!$f) json_response(false, 'Fournisseur introuvable.');
+        db_query("UPDATE pmma_fournisseurs SET actif = ? WHERE code = ?", [(int)$f['actif'] ? 0 : 1, $code]);
+        audit_log($user['id'], 'UPDATE', 'pmma', null, "Fournisseur de PMMA $code " . ((int)$f['actif'] ? 'désactivé' : 'réactivé'));
+        json_response(true, "Fournisseur $code " . ((int)$f['actif'] ? 'désactivé : ses numéros ne sont plus acceptés à l\'entrée.' : 'réactivé.'));
+    }
 
     if ($action === 'entree') {
         $site_id  = $site_force ?: (int)($_POST['site_id'] ?? 0);
@@ -268,6 +353,111 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     }
 
     json_response(false, 'Action inconnue.');
+}
+
+// ── CARTONS NUMÉROTÉS (onglet Cartons)
+$pmc_ok = pmc_pret();
+$c_site = $c_type = $c_statut = $c_q = '';
+$cartons = $cartons_synthese = []; $cartons_total = 0; $pmc_fourn = [];
+if ($pmc_ok) {
+    // Sorties en unités hors point journalier (sortie manuelle, inventaire,
+    // enlèvement hors carton) : décomptées des cartons du site.
+    pmc_reconcilier(null, null, (int)$user['id']);
+    $pmc_util = pmc_util_pret();
+    $peut_ouvrir = $pmc_util && ($can_saisie || ($is_coord && $site_force));
+    $c_site   = $site_force ?: (int)($_GET['c_site'] ?? 0);
+    $c_type   = trim((string)($_GET['c_type'] ?? ''));
+    $c_statut = (string)($_GET['c_statut'] ?? 'actifs');
+    $c_q      = mb_substr(trim((string)($_GET['c_q'] ?? '')), 0, 40);
+    $cw = ['1=1']; $cp = [];
+    if ($c_site) { $cw[] = 'k.site_id = ?'; $cp[] = $c_site; }
+    if ($c_type !== '') { $cw[] = 'k.type_pmma = ?'; $cp[] = $c_type; }
+    if ($c_statut === 'actifs') $cw[] = "k.statut IN ('en_stock','en_utilisation','en_transit','non_recu')";
+    elseif (isset(PMC_STATUTS[$c_statut])) { $cw[] = 'k.statut = ?'; $cp[] = $c_statut; }
+    if ($c_q !== '') { $cw[] = 'k.numero LIKE ?'; $cp[] = '%' . pmc_normaliser($c_q) . '%'; }
+    $cartons_total = (int)db_fetch_value("SELECT COUNT(*) FROM pmma_cartons k WHERE " . implode(' AND ', $cw), $cp);
+    $cartons = db_fetch_all(
+        "SELECT k.*, s.nom AS site_nom, f.nom AS fournisseur_nom,
+                (SELECT c.numero_commande FROM commande_lignes cl JOIN commandes c ON c.id = cl.commande_id
+                  WHERE cl.id = k.commande_ligne_id) AS commande_numero,
+                CASE WHEN k.statut = 'en_stock' AND NOT (" . pmc_sql_libre('k') . ") THEN 1 ELSE 0 END AS reserve
+           FROM pmma_cartons k JOIN sites s ON s.id = k.site_id LEFT JOIN pmma_fournisseurs f ON f.code = k.fournisseur
+          WHERE " . implode(' AND ', $cw) . "
+          ORDER BY s.nom, k.type_pmma, CASE k.statut WHEN 'en_utilisation' THEN 0 WHEN 'en_stock' THEN 1 ELSE 2 END,
+                   k.mois_entree, k.sequence LIMIT 300", $cp);
+    // Synthèse par site et type : cartons scellés, en transit, stock hors carton.
+    $cartons_synthese = db_fetch_all(
+        "SELECT s.id AS site_id, s.nom AS site_nom, k.type_pmma,
+                SUM(CASE WHEN k.statut = 'en_stock' THEN 1 ELSE 0 END) AS scelles,
+                SUM(CASE WHEN k.statut = 'en_stock' THEN k.quantite ELSE 0 END) AS unites_scellees,
+                SUM(CASE WHEN k.statut = 'en_transit' THEN 1 ELSE 0 END) AS en_transit,
+                SUM(CASE WHEN k.statut IN ('entame','en_utilisation') THEN 1 ELSE 0 END) AS ouverts,
+                SUM(CASE WHEN k.statut = 'en_utilisation' THEN " . ($pmc_util ? 'COALESCE(k.restant, k.quantite)' : 'k.quantite') . " ELSE 0 END) AS reste_ouverts,
+                SUM(CASE WHEN k.statut = 'epuise' THEN 1 ELSE 0 END) AS epuises,
+                COALESCE(MAX(sp.quantite), 0) AS stock_unites
+           FROM pmma_cartons k JOIN sites s ON s.id = k.site_id
+           LEFT JOIN stock_pmma_site sp ON sp.site_id = k.site_id AND sp.type_pmma = k.type_pmma
+          WHERE " . ($site_force ? 'k.site_id = ' . (int)$site_force : '1=1') . "
+          GROUP BY s.id, s.nom, k.type_pmma ORDER BY s.nom, k.type_pmma");
+    $pmc_fourn = db_fetch_all("SELECT f.*, (SELECT COUNT(*) FROM pmma_cartons k WHERE k.fournisseur = f.code) AS nb
+                                 FROM pmma_fournisseurs f ORDER BY f.code");
+}
+$onglet_initial = ($pmc_ok && ($_GET['onglet'] ?? '') === 'cartons') ? 'cartons' : 'stock';
+
+// Cartons numérotés présents sur chaque site (scellés, ouverts) : l'onglet
+// Stock actuel en montre le vrai nombre au lieu d'une estimation par la
+// capacité du catalogue (un D50 contient 50 unités, pas 25).
+$pmc_stock = [];
+if ($pmc_ok) {
+    $_util = pmc_util_pret();
+    foreach (db_fetch_all(
+        "SELECT k.site_id, k.type_pmma,
+                SUM(CASE WHEN k.statut = 'en_stock' THEN 1 ELSE 0 END) AS scelles,
+                SUM(CASE WHEN k.statut = 'en_stock' THEN k.quantite ELSE 0 END) AS u_scelles,
+                SUM(CASE WHEN k.statut = 'en_stock' AND NOT (" . pmc_sql_libre('k') . ") THEN 1 ELSE 0 END) AS reserves,
+                SUM(CASE WHEN k.statut = 'en_utilisation' THEN 1 ELSE 0 END) AS ouverts,
+                SUM(CASE WHEN k.statut = 'en_utilisation' THEN " . ($_util ? 'COALESCE(k.restant, k.quantite)' : 'k.quantite') . " ELSE 0 END) AS reste_ouverts
+           FROM pmma_cartons k WHERE k.statut IN ('en_stock','en_utilisation')
+          GROUP BY k.site_id, k.type_pmma") as $r)
+        $pmc_stock[(int)$r['site_id']][$r['type_pmma']] = array_map('intval', $r);
+    // Cartons scellés par contenance (un D50 = 50 u) : « ≈ 4 carton(s) de 50 ».
+    foreach (db_fetch_all(
+        "SELECT k.site_id, k.type_pmma, k.quantite, COUNT(*) AS nb,
+                SUM(CASE WHEN NOT (" . pmc_sql_libre('k') . ") THEN 1 ELSE 0 END) AS reserves
+           FROM pmma_cartons k WHERE k.statut = 'en_stock'
+          GROUP BY k.site_id, k.type_pmma, k.quantite ORDER BY k.quantite DESC") as $r)
+        $pmc_stock[(int)$r['site_id']][$r['type_pmma']]['tailles'][(int)$r['quantite']] = ['nb' => (int)$r['nb'], 'reserves' => (int)$r['reserves']];
+    // Un site dont les cartons sont tous épuisés ou partis reste suivi en
+    // cartons numérotés : son reste s'affiche « sans numéro », pas en estimation.
+    foreach (db_fetch_all("SELECT DISTINCT site_id, type_pmma FROM pmma_cartons WHERE site_id IS NOT NULL") as $r)
+        $pmc_stock[(int)$r['site_id']][$r['type_pmma']] ??= ['scelles' => 0, 'u_scelles' => 0, 'reserves' => 0, 'ouverts' => 0, 'reste_ouverts' => 0];
+}
+/** Unités sans numéro ramenées en cartons du catalogue (règle d'origine : carton de 25 pour le Type D). */
+function pmma_cartons_catalogue(int $unites, int $cap, bool $compact): string {
+    $nb = intdiv($unites, max(1, $cap)); $r = $unites % max(1, $cap);
+    return $compact ? "$nb carton(s)" . ($r ? "+$r" : '') : "≈ $nb carton(s)" . ($r ? " + $r u." : '');
+}
+/**
+ * Lignes sous la quantité d'un site × type. Les cartons numérotés (D50 :
+ * 50 unités, avec code) et les cartons du catalogue sans code (25 pour le
+ * Type D) sont deux sortes distinctes : une ligne chacune.
+ */
+function pmma_detail_cartons(array $pmc_stock, int $site_id, string $type, int $quantite, int $cap, bool $compact): array {
+    $d = $pmc_stock[$site_id][$type] ?? null;
+    if (!$d) return [pmma_cartons_catalogue($quantite, $cap, $compact)];
+    $sans_num = max(0, $quantite - $d['u_scelles'] - $d['reste_ouverts']);
+    $lignes = [];
+    foreach ($d['tailles'] ?? [] as $q => $t) {
+        $lignes[] = "Cartons de $q" . ($compact ? '' : ' (numérotés)') . ' : ' . $t['nb'] . ($compact ? '' : ' scellé' . ($t['nb'] > 1 ? 's' : ''))
+                  . ' · ' . ($t['nb'] * $q) . ' u'
+                  . ($t['reserves'] ? ', dont ' . $t['reserves'] . ' réservé' . ($t['reserves'] > 1 ? 's' : '') : '');
+    }
+    if ($d['ouverts']) $lignes[] = 'Numérotés ouverts : ' . $d['ouverts'] . ', reste ' . $d['reste_ouverts'] . ' u';
+    if ($sans_num) {
+        $nb = intdiv($sans_num, max(1, $cap));
+        $lignes[] = "Cartons de $cap" . ($compact ? '' : ' (sans code)') . " : ≈ $nb · $sans_num u";
+    }
+    return $lignes ?: ['0 carton'];
 }
 
 // ── FILTRES
@@ -640,6 +830,15 @@ include __DIR__ . '/../templates/header.php';
 .mbody{padding:22px}
 .mfoot{padding:12px 22px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px;position:sticky;bottom:0;background:white}
 .pmma-tabs{display:flex;gap:6px;border-bottom:2px solid var(--border);margin-bottom:18px}
+.entree-mode{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.entree-mode label{display:block;cursor:pointer}
+.entree-mode input{position:absolute;opacity:0;pointer-events:none}
+.entree-mode span{display:block;border:1.5px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13.5px;font-weight:700;color:var(--navy);transition:border-color .15s,background .15s}
+.entree-mode span small{display:block;font-size:11.5px;font-weight:400;color:#475569;margin-top:2px}
+.entree-mode input:checked + span{border-color:var(--blue);background:#EFF6FF}
+.entree-mode input:focus-visible + span{outline:2px solid var(--blue);outline-offset:2px}
+#btnEntree:disabled{opacity:.45;cursor:not-allowed}
+@media (max-width:520px){.entree-mode{grid-template-columns:1fr}}
 .pmma-tab-btn{background:none;border:none;padding:10px 16px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;display:flex;align-items:center;gap:6px}
 .pmma-tab-btn.active{color:var(--navy);border-bottom-color:var(--blue)}
 .pmma-tab-panel{display:none}
@@ -674,7 +873,7 @@ include __DIR__ . '/../templates/header.php';
     </a>
     <?php endif; ?>
     <?php if ($can_saisie): ?>
-    <button class="btn btn-primary" style="font-size:13px" onclick="document.getElementById('mEntree').classList.add('open')">
+    <button class="btn btn-primary" style="font-size:13px" onclick="ouvrirEntree()">
       <i class="ph-duotone ph-download-simple"></i> Entrée PMMA
     </button>
     <button class="btn" onclick="document.getElementById('mSortie').classList.add('open')"
@@ -825,6 +1024,11 @@ include __DIR__ . '/../templates/header.php';
   <button type="button" class="pmma-tab-btn" data-tab="conso" onclick="pmmaTab('conso')">
     <i class="ph-duotone ph-clipboard-text"></i> Historique consommation
   </button>
+  <?php if ($pmc_ok): ?>
+  <button type="button" class="pmma-tab-btn" data-tab="cartons" onclick="pmmaTab('cartons')">
+    <i class="ph-duotone ph-barcode"></i> Cartons numérotés
+  </button>
+  <?php endif; ?>
 </div>
 
 <!-- STOCK PAR SITE -->
@@ -850,19 +1054,24 @@ include __DIR__ . '/../templates/header.php';
         $cap_item  = $type_capacites[$item['type_pmma']] ?? capacite_carton_pmma($item['type_pmma']);
         $nb_cart   = intdiv((int)$item['quantite'], $cap_item);
         $reste_u   = (int)$item['quantite'] % $cap_item;
+        $num_item  = !empty($pmc_stock[(int)$item['site_id']][$item['type_pmma']]);
+        $lignes_cart = pmma_detail_cartons($pmc_stock, (int)$item['site_id'], (string)$item['type_pmma'], (int)$item['quantite'], $cap_item, false);
       ?>
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
         <div>
           <div style="font-size:13px;font-weight:600;color:var(--navy)"><?= h($item['type_pmma']) ?></div>
-          <div style="font-size:12px;color:var(--muted)">Seuil : <?= (int)($item['seuil_alerte'] ?? 10) ?> · carton de <?= $cap_item ?></div>
+          <div style="font-size:12px;color:var(--muted)">Seuil : <?= (int)($item['seuil_alerte'] ?? 10) ?><?= $num_item ? ' · cartons de ' . $cap_item . ' et numérotés' : ' · carton de ' . $cap_item ?></div>
         </div>
         <div style="text-align:right">
           <div style="font-family:'Montserrat',sans-serif;font-size:26px;font-weight:900;color:<?= $item['quantite'] < ($item['seuil_alerte'] ?? 10) ? 'var(--danger-d)' : 'var(--blue)' ?>">
             <?= (int)$item['quantite'] ?>
           </div>
           <div style="font-size:12px;color:var(--muted)">unités</div>
-          <div style="font-size:11.5px;color:var(--muted)">≈ <?= $nb_cart ?> carton(s)<?= $reste_u ? " + $reste_u u." : '' ?></div>
+          <?php if (!$num_item): ?><div style="font-size:11.5px;color:#475569"><?= h($lignes_cart[0]) ?></div><?php endif; ?>
         </div>
+        <?php if ($num_item): ?>
+        <div style="flex-basis:100%;margin-top:6px;font-size:12px;color:#475569;line-height:1.6"><?= implode('<br>', array_map('h', $lignes_cart)) ?></div>
+        <?php endif; ?>
       </div>
       <?php if ($item['quantite'] < ($item['seuil_alerte'] ?? 10)): ?>
       <div class="pmma-alert"><i class="ph-duotone ph-warning"></i> Stock bas — commander</div>
@@ -881,7 +1090,7 @@ include __DIR__ . '/../templates/header.php';
     <table class="pmma-matrix">
       <thead><tr>
         <th>Site</th>
-        <?php foreach ($pmma_types as $t): ?><th><?= h($t) ?> <span style="font-weight:400;color:var(--muted)">(carton de <?= $type_capacites[$t] ?? capacite_carton_pmma($t) ?>)</span></th><?php endforeach; ?>
+        <?php foreach ($pmma_types as $t): $_num = (bool)array_filter($pmc_stock, fn($par) => isset($par[$t])); ?><th><?= h($t) ?> <span style="font-weight:400;color:var(--muted)">(carton de <?= $type_capacites[$t] ?? capacite_carton_pmma($t) ?><?= $_num ? ' + numérotés' : '' ?>)</span></th><?php endforeach; ?>
         <th>Total <span style="font-weight:400;color:var(--muted)">(unités)</span></th>
       </tr></thead>
       <tbody>
@@ -895,7 +1104,7 @@ include __DIR__ . '/../templates/header.php';
             <?php if ($cell): $bas = $cell['quantite'] < $cell['seuil']; $nb_c = intdiv($cell['quantite'], $cap_t); $rst = $cell['quantite'] % $cap_t; ?>
             <span style="font-weight:700;color:<?= $bas ? 'var(--danger-d)' : 'var(--navy)' ?>"><?= $cell['quantite'] ?></span>
             <?php if ($bas): ?><i class="ph-duotone ph-warning" style="color:var(--danger-d);margin-left:3px" title="Stock bas"></i><?php endif; ?>
-            <div style="font-size:11px;color:var(--muted)"><?= $nb_c ?> carton(s)<?= $rst ? "+$rst" : '' ?></div>
+            <div style="font-size:11px;color:#475569;line-height:1.5"><?= implode('<br>', array_map('h', pmma_detail_cartons($pmc_stock, (int)$sid, (string)$t, (int)$cell['quantite'], $cap_t, true))) ?></div>
             <?php else: ?><span style="color:var(--muted)">—</span><?php endif; ?>
           </td>
           <?php endforeach; ?>
@@ -976,6 +1185,167 @@ include __DIR__ . '/../templates/header.php';
 </div>
 </div>
 
+<?php if ($pmc_ok): ?>
+<!-- CARTONS NUMÉROTÉS -->
+<div class="pmma-tab-panel" id="tabPanelCartons">
+  <p style="font-size:12.5px;color:#475569;margin:0 0 14px;max-width:80ch">
+    Chaque carton numéroté (ex. FA-D50-1226-0001) est suivi du dépôt jusqu'au site : réservé à la préparation de la commande,
+    en transit à l'enlèvement, reçu sur le site à la réception. Sur le site, le coordinateur met en utilisation le carton qu'il ouvre ;
+    le point journalier validé décompte son reste, puis ouvre le carton suivant s'il le faut. Un carton vide passe « épuisé ».
+  </p>
+
+  <?php if ($cartons_synthese): ?>
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-header"><h3><i class="ph-duotone ph-map-pin" style="vertical-align:middle"></i> Cartons par site</h3></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Site</th><th>Type</th><th style="text-align:right">Scellés</th><th style="text-align:right">En utilisation</th>
+          <th style="text-align:right">Cartons sans numéro</th><th style="text-align:right">En transit</th><th style="text-align:right">Épuisés</th></tr></thead>
+        <tbody>
+        <?php foreach ($cartons_synthese as $g):
+            $sans_num = max(0, (int)$g['stock_unites'] - (int)$g['unites_scellees'] - (int)$g['reste_ouverts']); ?>
+          <tr>
+            <td><?= h($g['site_nom']) ?></td>
+            <td><?= h($g['type_pmma']) ?></td>
+            <td style="text-align:right"><strong style="color:var(--navy)"><?= (int)$g['scelles'] ?></strong> <span style="color:#475569;font-size:12px">· <?= (int)$g['unites_scellees'] ?> u</span></td>
+            <td style="text-align:right"><?php if ((int)$g['ouverts']): ?><strong style="color:#075985"><?= (int)$g['ouverts'] ?></strong> <span style="color:#475569;font-size:12px">· reste <?= (int)$g['reste_ouverts'] ?> u</span><?php else: ?><span style="color:var(--muted)">0</span><?php endif; ?></td>
+            <?php $cap_g = $type_capacites[$g['type_pmma']] ?? capacite_carton_pmma($g['type_pmma']); ?>
+            <td style="text-align:right;color:#475569" title="Stock du site hors des cartons numérotés : <?= $sans_num ?> u, en cartons de <?= $cap_g ?>"><?= h(pmma_cartons_catalogue($sans_num, $cap_g, false)) ?> <span style="font-size:12px">de <?= $cap_g ?></span></td>
+            <td style="text-align:right"><?= (int)$g['en_transit'] ?></td>
+            <td style="text-align:right;color:#475569"><?= (int)$g['epuises'] ?></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <?php endif; ?>
+
+  <?php if ($peut_ouvrir): ?>
+  <div class="card" style="margin-bottom:16px;padding:14px 18px">
+    <label for="ouvrirScan" style="display:block;font-size:13px;font-weight:700;color:var(--navy);margin-bottom:6px">
+      <i class="ph-duotone ph-box-arrow-up" aria-hidden="true"></i> Mettre un carton en utilisation</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input id="ouvrirScan" class="form-control" autocomplete="off" placeholder="Scanner le carton qu'on ouvre" style="width:260px;font-family:monospace"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();utiliserCarton(this.value);}">
+      <button type="button" class="btn btn-primary btn-sm" onclick="utiliserCarton(document.getElementById('ouvrirScan').value)">Mettre en utilisation</button>
+      <span style="font-size:12px;color:#475569">Le point journalier prend d'abord dans les cartons en utilisation, puis ouvre le suivant.</span>
+    </div>
+  </div>
+  <?php endif; ?>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-header" style="flex-wrap:wrap;gap:10px">
+      <h3><i class="ph-duotone ph-barcode" style="vertical-align:middle"></i> Cartons
+        <span style="font-size:12px;font-weight:400;color:var(--muted);margin-left:6px"><?= $cartons_total ?> carton(s)<?= $cartons_total > count($cartons) ? ' — les ' . count($cartons) . ' premiers affichés, affinez la recherche' : '' ?></span></h3>
+      <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center" aria-label="Filtrer les cartons">
+        <input type="hidden" name="onglet" value="cartons">
+        <input type="search" name="c_q" value="<?= h($c_q) ?>" class="form-control" placeholder="N° de carton" aria-label="Rechercher un numéro de carton" style="width:180px;font-family:monospace">
+        <?php if (!$site_force): ?>
+        <select name="c_site" class="form-control" aria-label="Site" style="width:auto">
+          <option value="0">Tous les sites</option>
+          <?php foreach ($sites_list as $s): ?><option value="<?= (int)$s['id'] ?>" <?= (int)$c_site === (int)$s['id'] ? 'selected' : '' ?>><?= h($s['nom']) ?></option><?php endforeach; ?>
+        </select>
+        <?php endif; ?>
+        <select name="c_type" class="form-control" aria-label="Type de PMMA" style="width:auto">
+          <option value="">Tous types</option>
+          <?php foreach (array_keys($catalogue_pmma) as $t): ?><option value="<?= h($t) ?>" <?= $c_type === $t ? 'selected' : '' ?>><?= h($t) ?></option><?php endforeach; ?>
+        </select>
+        <select name="c_statut" class="form-control" aria-label="Statut" style="width:auto">
+          <option value="actifs" <?= $c_statut === 'actifs' ? 'selected' : '' ?>>En stock, en utilisation, en transit, non reçus</option>
+          <option value="tous" <?= $c_statut === 'tous' ? 'selected' : '' ?>>Tous les statuts</option>
+          <?php foreach (PMC_STATUTS as $k => $lib): if ($k === 'entame' && $pmc_util) continue; ?><option value="<?= $k ?>" <?= $c_statut === $k ? 'selected' : '' ?>><?= $lib ?></option><?php endforeach; ?>
+        </select>
+        <button class="btn btn-secondary btn-sm" type="submit"><i class="ph ph-funnel" aria-hidden="true"></i> Filtrer</button>
+      </form>
+    </div>
+    <?php if (!$cartons): ?>
+    <div style="text-align:center;padding:30px;color:var(--muted)">
+      Aucun carton<?= ($c_q !== '' || $c_type !== '' || $c_site || $c_statut !== 'actifs') ? ' pour ces critères' : ' enregistré' ?>.
+      <?php if ($can_saisie && !$cartons_total): ?><br>Enregistrez une livraison avec « Entrée PMMA », choix « Cartons numérotés ».<?php endif; ?>
+    </div>
+    <?php else: ?>
+    <div class="table-wrap">
+      <table data-paginer="25">
+        <thead><tr><th>N° de carton</th><th>Type</th><th style="text-align:right">Reste</th><th>Fournisseur</th><th>Entrée</th><th>Site</th><th>Statut</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($cartons as $k):
+            $st_col = ['en_stock' => ['#DCFCE7','#166534'], 'en_transit' => ['#DBEAFE','#1E40AF'], 'non_recu' => ['#FEF3C7','#92400E'],
+                       'en_utilisation' => ['#E0F2FE','#075985'], 'epuise' => ['#F1F5F9','#475569'],
+                       'entame' => ['#F1F5F9','#475569'], 'perdu' => ['#FEE2E2','#991B1B']][$k['statut']] ?? ['#F1F5F9','#475569'];
+            $reste = match ($k['statut']) { 'en_utilisation' => (int)($k['restant'] ?? $k['quantite']), 'epuise', 'perdu', 'entame' => 0, default => (int)$k['quantite'] }; ?>
+          <tr>
+            <td style="font-family:monospace;font-weight:700;white-space:nowrap"><?= h($k['numero']) ?></td>
+            <td><?= h($k['type_pmma']) ?></td>
+            <td style="text-align:right;white-space:nowrap"><strong><?= $reste ?></strong><span style="color:#475569"> / <?= (int)$k['quantite'] ?></span></td>
+            <td><?= h($k['fournisseur_nom'] ?? $k['fournisseur']) ?></td>
+            <td style="white-space:nowrap"><?= date('m/Y', strtotime($k['mois_entree'])) ?></td>
+            <td><?= h($k['site_nom']) ?></td>
+            <td>
+              <span style="background:<?= $st_col[0] ?>;color:<?= $st_col[1] ?>;padding:2px 8px;border-radius:8px;font-size:11.5px;font-weight:700;white-space:nowrap"><?= h(PMC_STATUTS[$k['statut']] ?? $k['statut']) ?></span>
+              <?php if ((int)$k['reserve']): ?><div style="font-size:11.5px;color:#92400E;margin-top:3px">Réservé · <?= h($k['commande_numero'] ?? '') ?></div>
+              <?php elseif (in_array($k['statut'], ['en_transit','non_recu'], true) && $k['commande_numero']): ?><div style="font-size:11.5px;color:var(--muted);margin-top:3px"><?= h($k['commande_numero']) ?></div><?php endif; ?>
+            </td>
+            <td style="text-align:right;white-space:nowrap">
+              <?php if ($peut_ouvrir && $k['statut'] === 'en_stock' && !(int)$k['reserve']): ?>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="utiliserCarton(<?= (int)$k['id'] ?>)" aria-label="Mettre en utilisation le carton <?= h($k['numero']) ?>"><i class="ph ph-box-arrow-up" aria-hidden="true"></i> Utiliser</button>
+              <?php elseif ($peut_ouvrir && $k['statut'] === 'en_utilisation' && (int)($k['restant'] ?? $k['quantite']) === (int)$k['quantite']): ?>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="remettreCarton(<?= (int)$k['id'] ?>)" aria-label="Remettre en stock le carton <?= h($k['numero']) ?>"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i> Remettre en stock</button>
+              <?php endif; ?>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="journalCarton(<?= (int)$k['id'] ?>)" aria-label="Historique du carton <?= h($k['numero']) ?>"><i class="ph ph-clock-counter-clockwise" aria-hidden="true"></i> Historique</button></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+    <?php endif; ?>
+  </div>
+
+  <?php if (!$site_force): ?>
+  <div class="card">
+    <div class="card-header"><h3><i class="ph-duotone ph-buildings" style="vertical-align:middle"></i> Fournisseurs (préfixe des numéros)</h3></div>
+    <div style="padding:14px 18px">
+      <table style="max-width:640px">
+        <thead><tr><th>Préfixe</th><th>Fournisseur</th><th style="text-align:right">Cartons</th><th>État</th><?php if ($can_saisie): ?><th></th><?php endif; ?></tr></thead>
+        <tbody>
+        <?php foreach ($pmc_fourn as $f): ?>
+          <tr>
+            <td style="font-family:monospace;font-weight:700"><?= h($f['code']) ?></td>
+            <td><?= h($f['nom']) ?></td>
+            <td style="text-align:right"><?= (int)$f['nb'] ?></td>
+            <td><?= (int)$f['actif'] ? 'Actif' : '<span style="color:var(--muted)">Inactif</span>' ?></td>
+            <?php if ($can_saisie): ?><td><button type="button" class="btn btn-secondary btn-sm" onclick="basculerFournisseur(<?= js_str($f['code']) ?>)"><?= (int)$f['actif'] ? 'Désactiver' : 'Réactiver' ?></button></td><?php endif; ?>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+      <?php if ($can_saisie): ?>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
+        <div><label for="fCode" style="font-size:12px;font-weight:700;color:var(--navy)">Préfixe</label>
+          <input id="fCode" class="form-control" maxlength="5" placeholder="FA" style="width:90px;font-family:monospace;text-transform:uppercase"></div>
+        <div><label for="fNom" style="font-size:12px;font-weight:700;color:var(--navy)">Fournisseur</label>
+          <input id="fNom" class="form-control" maxlength="150" placeholder="Fable Auto" style="width:240px"></div>
+        <button type="button" class="btn btn-secondary" onclick="ajouterFournisseur()"><i class="ph ph-plus" aria-hidden="true"></i> Ajouter</button>
+      </div>
+      <?php endif; ?>
+    </div>
+  </div>
+  <?php endif; ?>
+</div>
+
+<!-- MODAL HISTORIQUE D'UN CARTON -->
+<div class="modal-overlay" id="mJournal">
+  <div class="modal" style="max-width:720px;width:96vw">
+    <div class="mhdr">
+      <h3 id="jTitre"><i class="ph-duotone ph-clock-counter-clockwise"></i> Carton</h3>
+      <button class="mclose" onclick="document.getElementById('mJournal').classList.remove('open')" aria-label="Fermer"><i class="ph ph-x" aria-hidden="true"></i></button>
+    </div>
+    <div class="mbody" id="jCorps"></div>
+  </div>
+</div>
+
+<?php endif; ?>
+
 <?php if ($can_saisie): ?>
 <!-- MODAL ENTRÉE -->
 <div class="modal-overlay" id="mEntree">
@@ -986,38 +1356,79 @@ include __DIR__ . '/../templates/header.php';
     </div>
     <div class="mbody">
       <div id="alertEntree"></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
-        <?php if (!$site_force): ?>
-        <div class="form-group"><label>Site *</label>
-          <select class="form-control" id="eSiteId">
-            <option value="">— Sélectionner —</option>
-            <?php foreach ($sites_appro as $s): ?><option value="<?= $s['id'] ?>"><?= h($s['nom']) ?></option><?php endforeach; ?>
-          </select>
+      <?php if ($pmc_ok): ?>
+      <div class="entree-mode" role="radiogroup" aria-label="Type d'entrée">
+        <label><input type="radio" name="eMode" value="cartons" onchange="modeEntree(this.value)">
+          <span><i class="ph-duotone ph-barcode" aria-hidden="true"></i> Cartons numérotés<small>Scan des numéros de série, suivi jusqu'au site</small></span></label>
+        <label><input type="radio" name="eMode" value="vrac" onchange="modeEntree(this.value)">
+          <span><i class="ph-duotone ph-package" aria-hidden="true"></i> Sans numéro<small>Quantité en unités, par type</small></span></label>
+      </div>
+      <?php endif; ?>
+      <?php if (!$site_force): ?>
+      <div class="form-group" style="margin-bottom:14px"><label for="eSiteId">Site qui reçoit *</label>
+        <select class="form-control" id="eSiteId" onchange="cartonsModifies()">
+          <option value="">— Sélectionner —</option>
+          <?php foreach ($sites_appro as $s): ?><option value="<?= (int)$s['id'] ?>"><?= h($s['nom']) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+      <?php else: ?><input type="hidden" id="eSiteId" value="<?= (int)$site_force ?>"><?php endif; ?>
+
+      <div id="eBlocVrac">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+          <div class="form-group"><label for="eTypePmma">Type PMMA *</label>
+            <select class="form-control" id="eTypePmma" onchange="majCartonsHint('e')">
+              <option value="">— choisir —</option>
+              <?php foreach ($types_connus as $t): ?>
+              <option value="<?= h($t) ?>" data-cap="<?= $type_capacites[$t] ?? capacite_carton_pmma($t) ?>"><?= h($t) ?><?php
+                if (isset($catalogue_pmma[$t])):
+                  ?> — carton de <?= (int)$catalogue_pmma[$t]['unites_par_carton'] ?><?php
+                endif; ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div class="form-group"><label for="eQteEntree">Quantité * <span style="font-weight:400;color:var(--muted)">(en unités)</span></label>
+            <input type="number" class="form-control" id="eQteEntree" min="1" value="1" oninput="majCartonsHint('e')">
+            <div id="eQteCartonsHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+          </div>
         </div>
-        <?php else: ?><input type="hidden" id="eSiteId" value="<?= $site_force ?>"><?php endif; ?>
-        <div class="form-group"><label>Type PMMA</label>
-          <select class="form-control" id="eTypePmma" onchange="majCartonsHint('e')">
-            <option value="">— choisir —</option>
-            <?php foreach ($types_connus as $t): ?>
-            <option value="<?= h($t) ?>" data-cap="<?= $type_capacites[$t] ?? capacite_carton_pmma($t) ?>"><?= h($t) ?><?php
-              if (isset($catalogue_pmma[$t])):
-                ?> — carton de <?= (int)$catalogue_pmma[$t]['unites_par_carton'] ?><?php
-              endif; ?></option>
-            <?php endforeach; ?>
-          </select>
+      </div>
+
+      <?php if ($pmc_ok): ?>
+      <div id="eBlocCartons" hidden>
+        <p style="font-size:12.5px;color:#475569;margin:0 0 6px">Scannez le premier et le dernier carton de la livraison : tous les numéros entre les deux sont enregistrés.
+          La lettre donne le type et le nombre la quantité du carton : FA-<strong>B25</strong>-1226-0001 = PMMA de série B, 25 unités.</p>
+        <?php
+          // Séries reconnues : celles des types actifs du catalogue.
+          $pmc_series = [];
+          foreach ($catalogue_pmma as $code => $t)
+              if (trim((string)($t['serie'] ?? '')) !== '') $pmc_series[strtoupper(trim($t['serie']))][] = $code;
+          ksort($pmc_series);
+        ?>
+        <p style="font-size:12px;color:#475569;margin:0 0 12px">
+          <?php if ($pmc_series): ?>Séries reconnues :
+            <?php $i = 0; foreach ($pmc_series as $lettre => $codes): ?><?= $i++ ? ' · ' : '' ?><strong><?= h($lettre) ?></strong> <?= h(implode(', ', $codes)) ?><?php endforeach; ?>.
+          <?php else: ?>Aucune série renseignée au catalogue (Administration → Référentiels opérations) : les numéros ne seront pas reconnus.<?php endif; ?>
+        </p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
+          <div class="form-group"><label for="cPremier">Premier carton *</label>
+            <input class="form-control" id="cPremier" placeholder="FA-D50-1226-0001" autocomplete="off" style="font-family:monospace" oninput="cartonsModifies()"
+              onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('cDernier').focus();}"></div>
+          <div class="form-group"><label for="cDernier">Dernier carton <span style="font-weight:400;color:var(--muted)">(vide : un seul)</span></label>
+            <input class="form-control" id="cDernier" placeholder="FA-D50-1226-0040" autocomplete="off" style="font-family:monospace" oninput="cartonsModifies()"
+              onkeydown="if(event.key==='Enter'){event.preventDefault();apercuCartons();}"></div>
         </div>
       </div>
-      <div class="form-group" style="margin-bottom:14px"><label>Quantité * <span style="font-weight:400;color:var(--muted)">(en unités)</span></label>
-        <input type="number" class="form-control" id="eQteEntree" min="1" value="1" oninput="majCartonsHint('e')">
-        <div id="eQteCartonsHint" style="font-size:12px;color:var(--muted);margin-top:4px"></div>
+      <?php endif; ?>
+
+      <div class="form-group"><label for="eNotesEntree">Notes</label>
+        <input type="text" class="form-control" id="eNotesEntree" maxlength="150" placeholder="Fournisseur, N° BL…">
       </div>
-      <div class="form-group"><label>Notes</label>
-        <input type="text" class="form-control" id="eNotesEntree" placeholder="Fournisseur, N° BL…">
-      </div>
+      <div id="cApercu" role="status" aria-live="polite" style="margin-top:12px"></div>
     </div>
     <div class="mfoot">
       <button class="btn btn-secondary" onclick="document.getElementById('mEntree').classList.remove('open')">Annuler</button>
-      <button class="btn btn-primary" onclick="enregistrerEntree()">Enregistrer</button>
+      <?php if ($pmc_ok): ?><button class="btn btn-secondary" id="btnVerifier" onclick="apercuCartons()" hidden><i class="ph ph-magnifying-glass" aria-hidden="true"></i> Vérifier</button><?php endif; ?>
+      <button class="btn btn-primary" id="btnEntree" onclick="validerEntree(this)"><i class="ph ph-check-circle" aria-hidden="true"></i> Enregistrer</button>
     </div>
   </div>
 </div>
@@ -1130,7 +1541,37 @@ function pmmaTab(name){
     document.querySelectorAll('.pmma-tab-btn').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
     document.getElementById('tabPanelStock').classList.toggle('active', name==='stock');
     document.getElementById('tabPanelConso').classList.toggle('active', name==='conso');
-    document.getElementById('pmmaKpis').dataset.active = name;
+    const pc = document.getElementById('tabPanelCartons');
+    if (pc) pc.classList.toggle('active', name==='cartons');
+    document.getElementById('pmmaKpis').dataset.active = name === 'conso' ? 'conso' : 'stock';
+}
+<?php if ($onglet_initial === 'cartons'): ?>pmmaTab('cartons');<?php endif; ?>
+const escP = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+async function utiliserCarton(carton){
+    carton = String(carton ?? '').trim();
+    if (!carton) return;
+    const r = await ap({action:'carton_utiliser', carton});
+    toast(r.message, r.success ? 'success' : 'error');
+    if (r.success) setTimeout(() => { location.href = location.pathname + '?onglet=cartons'; }, 700);
+    else { const i = document.getElementById('ouvrirScan'); if (i) { i.select(); i.focus(); } }
+}
+async function remettreCarton(id){
+    const r = await ap({action:'carton_remettre', carton:id});
+    toast(r.message, r.success ? 'success' : 'error');
+    if (r.success) setTimeout(() => { location.href = location.pathname + '?onglet=cartons'; }, 700);
+}
+async function journalCarton(id){
+    const r = await ap({action:'carton_journal', id});
+    if (!r.success) { toast(r.message, 'error'); return; }
+    const k = r.data.carton;
+    document.getElementById('jTitre').innerHTML = '<i class="ph-duotone ph-clock-counter-clockwise"></i> Carton ' + escP(k.numero);
+    document.getElementById('jCorps').innerHTML =
+      `<div style="font-size:13px;color:#334155;margin-bottom:12px">PMMA ${escP(k.type)} · ${k.quantite} unités · ${escP(k.statut)} · ${escP(k.site)}</div>
+       <table><thead><tr><th>Date</th><th>Mouvement</th><th>Site</th><th>Commande</th><th>Par</th></tr></thead><tbody>`
+      + r.data.journal.map(m => `<tr><td style="white-space:nowrap">${escP(m.quand)}</td><td>${escP(m.quoi)}${m.notes ? '<div style="font-size:11.5px;color:var(--muted)">' + escP(m.notes) + '</div>' : ''}</td>
+          <td>${escP(m.site || '')}</td><td style="font-family:monospace">${escP(m.commande || '')}</td><td>${escP(m.par || '')}</td></tr>`).join('')
+      + '</tbody></table>';
+    document.getElementById('mJournal').classList.add('open');
 }
 function appliquerFiltres(){
     const p=new URLSearchParams();
@@ -1164,6 +1605,72 @@ async function enregistrerSortie(){
         bobine_id:document.getElementById('sBobineId').value});
     if(r.success){toast(r.message,'success');document.getElementById('mSortie').classList.remove('open');setTimeout(()=>location.reload(),800);}
     else afficherAlerte('alertSortie', r.message, 'danger');
+}
+// Entrée PMMA : cartons numérotés (scan, aperçu puis enregistrement) ou
+// quantité sans numéro. Le dernier choix est retenu sur le poste.
+let entreeMode = 'vrac';
+function ouvrirEntree(){
+    document.getElementById('alertEntree').innerHTML = '';
+    document.getElementById('cApercu').innerHTML = '';
+    let m = 'vrac';
+    try { m = localStorage.getItem('pmmaEntreeMode') || 'cartons'; } catch (e) {}
+    modeEntree(m);
+    document.getElementById('mEntree').classList.add('open');
+}
+function modeEntree(m){
+    const blocC = document.getElementById('eBlocCartons');
+    entreeMode = (m === 'cartons' && blocC) ? 'cartons' : 'vrac';
+    document.querySelectorAll('input[name="eMode"]').forEach(r => { r.checked = r.value === entreeMode; });
+    document.getElementById('eBlocVrac').hidden = entreeMode === 'cartons';
+    if (blocC) blocC.hidden = entreeMode !== 'cartons';
+    const v = document.getElementById('btnVerifier');
+    if (v) v.hidden = entreeMode !== 'cartons';
+    document.getElementById('alertEntree').innerHTML = '';
+    cartonsModifies();
+    try { localStorage.setItem('pmmaEntreeMode', entreeMode); } catch (e) {}
+    setTimeout(() => document.getElementById(entreeMode === 'cartons' ? 'cPremier' : 'eTypePmma')?.focus(), 50);
+}
+// Mode cartons : « Enregistrer » ne s'active qu'après la vérification.
+function cartonsModifies(){
+    document.getElementById('btnEntree').disabled = entreeMode === 'cartons';
+    document.getElementById('cApercu').innerHTML = '';
+}
+function validerEntree(btn){
+    return entreeMode === 'cartons' ? enregistrerCartons(btn) : enregistrerEntree();
+}
+function donneesCartons(action){
+    return {action, site_id:document.getElementById('eSiteId').value, premier:document.getElementById('cPremier').value,
+            dernier:document.getElementById('cDernier').value, notes:document.getElementById('eNotesEntree').value};
+}
+async function apercuCartons(){
+    document.getElementById('alertEntree').innerHTML = '';
+    const r = await ap(donneesCartons('carton_apercu'));
+    if (!r.success) { afficherAlerte('alertEntree', r.message, 'danger'); return; }
+    const a = r.data;
+    document.getElementById('cApercu').innerHTML =
+      `<div style="background:#F0FDF4;border:1px solid #BBF7D0;border-radius:10px;padding:12px 14px;font-size:13px;color:#14532D">
+         <strong>${a.nb} carton(s)</strong> de PMMA ${escP(a.type)}, ${a.quantite} unités chacun : <strong>${a.unites} unités</strong> à ${escP(a.site)}.<br>
+         <span style="font-family:monospace">${escP(a.premier)}${a.nb > 1 ? ' → ' + escP(a.dernier) : ''}</span> · ${escP(a.fournisseur)} · entrée ${escP(a.mois)}
+       </div>`;
+    document.getElementById('btnEntree').disabled = false;
+}
+async function enregistrerCartons(btn){
+    btn.disabled = true;
+    const r = await ap(donneesCartons('carton_entree'));
+    if (!r.success) { afficherAlerte('alertEntree', r.message, 'danger'); return; }
+    toast(r.message, 'success');
+    document.getElementById('mEntree').classList.remove('open');
+    setTimeout(() => { location.href = location.pathname + '?onglet=cartons'; }, 800);
+}
+async function ajouterFournisseur(){
+    const r = await ap({action:'fournisseur_ajouter', code:document.getElementById('fCode').value, nom:document.getElementById('fNom').value});
+    toast(r.message, r.success ? 'success' : 'error');
+    if (r.success) setTimeout(() => { location.href = location.pathname + '?onglet=cartons'; }, 700);
+}
+async function basculerFournisseur(code){
+    const r = await ap({action:'fournisseur_basculer', code});
+    toast(r.message, r.success ? 'success' : 'error');
+    if (r.success) setTimeout(() => { location.href = location.pathname + '?onglet=cartons'; }, 700);
 }
 ['mEntree','mSortie'].forEach(id=>document.getElementById(id)?.addEventListener('click',e=>{
     if(e.target===e.currentTarget) e.currentTarget.classList.remove('open');

@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../includes/validation_stock.php';
 require_once __DIR__ . '/../../includes/optoplate_comparaison.php';
 // Bobines réservées par une commande (inter-site) : plus utilisables ici.
 require_once __DIR__ . '/../../includes/commande_bobines.php';
+require_once __DIR__ . '/../../includes/pmma_cartons.php';
 
 // Comparaison OptoPlate disponible seulement une fois les deux migrations
 // jouées (colonnes de désactivation + justification/écart sur le point).
@@ -168,6 +169,8 @@ function _pj_restaurer_stock(int $point_id, int $site_id, int $riv_gonfl, int $r
             db_query("UPDATE stock_pmma_site SET quantite = quantite + ? WHERE site_id=? AND type_pmma=?",
                 [$total_pm_restore, $site_id, $op_['type_pmma']]);
     }
+    // Cartons PMMA numérotés : ce que le point avait pris y retourne.
+    if (!$pmma_recompte) pmc_annuler_point($point_id, (int)(current_user()['id'] ?? 0) ?: null);
 }
 
 // ── RÈGLE DE STOCK (21/10/2026) : seul le point 18h VALIDÉ par le
@@ -262,8 +265,11 @@ function _pj_deduire_stock(array $point): void {
     if ($e > 0) db_query("UPDATE op_stock_rivets SET quantite = quantite - ? WHERE site_id=? AND type_rivet='eclate'", [$e, $site_id]);
     foreach ($pmma as $pm) {
         $t = (int)$pm['utilises'] + (int)$pm['endommages'] + (int)($pm['non_conformes'] ?? 0);
-        if ($t > 0) db_query("UPDATE stock_pmma_site SET quantite = quantite - ? WHERE site_id=? AND type_pmma=?",
-                             [$t, $site_id, $pm['type_pmma']]);
+        if ($t <= 0) continue;
+        // Cartons PMMA numérotés : reste des cartons ouverts, puis carton suivant.
+        pmc_consommer_point($point_id, $site_id, $pm['type_pmma'], $t, (int)(current_user()['id'] ?? 0) ?: null);
+        db_query("UPDATE stock_pmma_site SET quantite = quantite - ? WHERE site_id=? AND type_pmma=?",
+                 [$t, $site_id, $pm['type_pmma']]);
     }
     db_query("UPDATE op_points_journaliers SET stock_deduit=1 WHERE id=?", [$point_id]);
 }
@@ -780,9 +786,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 else
                     db_query("INSERT INTO op_pmma_utilises (point_id, type_pmma, utilises, endommages) VALUES (?,?,?,?)",
                         [$point_id, $type_pmma, $pm_util, $pm_endomm]);
-                if (!$regle_18h)
+                if (!$regle_18h) {
+                    pmc_consommer_point((int)$point_id, $site_id, $type_pmma, $total_pm, (int)$user['id']);
                     db_query("UPDATE stock_pmma_site SET quantite = GREATEST(0, quantite - ?) WHERE site_id=? AND type_pmma=?",
                         [$total_pm, $site_id, $type_pmma]);
+                }
                 $pmma_total_util   += $pm_util;
                 $pmma_total_endomm += $pm_endomm;
             }
@@ -1407,8 +1415,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     [$riv_eclate, $point['site_id']]);
 
             // Restaurer les PMMA
-            $pmmats = inv_recompte_apres('inventaires_pmma', (int)$point['site_id'], (string)$point['date_point']) !== null
-                ? [] : db_fetch_all("SELECT * FROM op_pmma_utilises WHERE point_id=?", [$point_id]);
+            $pm_recompte = inv_recompte_apres('inventaires_pmma', (int)$point['site_id'], (string)$point['date_point']) !== null;
+            $pmmats = $pm_recompte ? [] : db_fetch_all("SELECT * FROM op_pmma_utilises WHERE point_id=?", [$point_id]);
+            if (!$pm_recompte) pmc_annuler_point((int)$point_id, (int)$user['id']);
             foreach ($pmmats as $pm) {
                 $total_pm = (int)$pm['utilises'] + (int)$pm['endommages'] + (int)($pm['non_conformes'] ?? 0);
                 if ($total_pm > 0) {

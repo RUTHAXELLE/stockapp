@@ -1258,6 +1258,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 $motif = trim((string)($s['motif'] ?? ''));
                 if ($q !== (int)$l['quantite'] && $motif === '')
                     throw new Exception("Justification obligatoire pour « {$l['libelle']} » (commandé {$l['quantite']}, préparé $q).");
+                // PMMA : cartons numérotés scannés, réservés à la ligne.
+                if ($l['type_article'] === 'pmma') {
+                    $_dep_l = cflux_depot_ligne($cmd, $l);
+                    $_nums  = array_map('strval', (array)($s['cartons'] ?? []));
+                    if ($_dep_l) pmc_preparer_ligne($cmd, $l, (int)$_dep_l, $_nums, $q, (int)$user['id']);
+                    elseif ($_nums) throw new Exception("« {$l['libelle']} » : choisissez d'abord d'où elle sort.");
+                }
                 db_query("UPDATE commande_lignes SET quantite_livree=?, motif_ecart=?, prepare_par=?, prepare_at=NOW() WHERE id=?",
                     [$q, $q !== (int)$l['quantite'] ? $motif : null, $user['id'], (int)$l['id']]);
                 $faites++;
@@ -1641,6 +1648,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             // Quantités reçues et écarts d'abord : les rouleaux non reçus
             // sortent de la liste 'assigne' et ne passent donc pas au site.
             $nb_ecarts_rec = $plan_rec ? rcp_appliquer($cmd_id, $plan_rec, (int)$user['id']) : 0;
+            // Cartons de PMMA numérotés : reçus sur le site, sauf ceux décochés.
+            $nb_cart_rec = pmc_receptionner($cmd, $plan_rec, (int)$user['id']);
             // Le site est crédité du reçu déclaré (à défaut, du livré).
             $q_rec = rcp_disponible() ? 'COALESCE(cl.quantite_recue, cl.quantite_livree)' : 'cl.quantite_livree';
             // Bobines des lignes « bobine » : elles passent au site maintenant,
@@ -1714,6 +1723,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 $msg .= " | Bobines : $nb_bob_rec, " . (cflux_vers_depot($cmd) ? "en stock à $site_nom_rec" : "en stock sur le site (demande d'utilisation pour les utiliser)");
             if ($nb_equip_op > 0)
                 $msg .= " | Équipements créés : $nb_equip_op";
+            if ($nb_cart_rec > 0)
+                $msg .= " | Cartons de PMMA : $nb_cart_rec, en stock sur le site";
             if ($nb_ecarts_rec > 0)
                 $msg .= " | ⚠️ $nb_ecarts_rec manque(s) signalé(s) au gestionnaire de stock";
             json_response(true, $msg);
@@ -1865,7 +1876,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         unset($_l);
         $bob = cmdbob_par_ligne($cmd_id);
         $bob_recu = cmdbob_par_ligne($cmd_id, 'recu');
+        $_cartons = pmc_par_commande($cmd_id);
         foreach ($lgns as &$_l) {
+            $_l['cartons'] = array_map(fn($k) => ['numero' => $k['numero'], 'etat' => pmc_libelle_etat((string)$k['etat'])],
+                                       $_cartons[(int)$_l['id']] ?? []);
             $_l['bobines'] = cmdbob_est_rouleau($_l['type_article'])
                 ? ($bob[(int)$_l['id']] ?? $bob_recu[(int)$_l['id']] ?? []) : [];
             // Traçabilité : ce qui est parti en sortie diverse depuis cette ligne.
@@ -1937,6 +1951,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     $_u = max(1, rcp_unites($_l, 1));
                     $_l['stocks'] = (object)[];
                     foreach ($_deps as $_d) $_l['stocks']->{$_d} = intdiv((int)rcp_stock($_l, $_d), $_u);
+                }
+                // PMMA en cartons numérotés : cartons du dépôt à scanner, stock
+                // hors carton, cartons déjà réservés par la ligne.
+                if ($_l['type_article'] === 'pmma' && pmc_pret() && ($_t = pmc_type_ligne($_l))
+                    && ($_l['peut_preparer'] || $_l['peut_repartir'] || $_l['prepare_at'])) {
+                    $_deps_c = $_l['peut_repartir'] ? array_map('intval', array_column($depots_list, 'id')) : ($_dep ? [$_dep] : []);
+                    $_pmc = ['unites_par' => max(1, rcp_unites($_l, 1)), 'depots' => (object)[],
+                             'choisis' => array_column(pmc_reserves_ligne((int)$_l['id']), 'numero')];
+                    $_a_cartons = (bool)$_pmc['choisis'];
+                    foreach ($_deps_c as $_d) {
+                        pmc_reconcilier($_d, $_t, (int)$user['id']);
+                        $_disp = pmc_disponibles($_d, $_t, (int)$_l['id']);
+                        if ($_disp) $_a_cartons = true;
+                        $_pmc['depots']->{$_d} = ['cartons' => array_map(fn($k) => [$k['numero'], (int)$k['quantite']], $_disp),
+                                                  'hors' => pmc_hors_carton($_d, $_t)];
+                    }
+                    if ($_a_cartons) $_l['pmc'] = $_pmc;
                 }
             }
             $_l['peut_sd'] = $cis_ok && $is_gestionnaire && empty($_cmd_v['site_source_id'])
@@ -2843,6 +2874,9 @@ function _bl_pdf(array $cmd): void {
             $rouleaux[(int)$r['commande_ligne_id']][] = $r['numero_bobine'];
     }
 
+    // Cartons de PMMA numérotés de chaque ligne.
+    $cartons_bl = pmc_par_commande((int)$cmd['id']);
+
     $depots = array_values(array_unique(array_filter(array_column($lignes, 'depot_nom'))));
     $depot  = $cmd['depot_nom'] ?: ($depots ? implode(', ', $depots) : '-');
     $plusieurs_depots = count($depots) > 1;
@@ -2857,6 +2891,8 @@ function _bl_pdf(array $cmd): void {
         $tot_cmd += $dem; $tot_liv += $liv;
         $detail = [];
         if (!empty($rouleaux[(int)$l['id']])) $detail[] = 'Rouleaux : ' . $e(implode(', ', $rouleaux[(int)$l['id']]));
+        if (!empty($cartons_bl[(int)$l['id']]))
+            $detail[] = count($cartons_bl[(int)$l['id']]) . ' carton(s) : ' . $e(implode(', ', array_column($cartons_bl[(int)$l['id']], 'numero')));
         if ($plusieurs_depots && $l['depot_nom']) $detail[] = 'Dépôt : ' . $e($l['depot_nom']);
         if (cis_actif() && ($_sd = cis_sorties_ligne((int)$l['id']))) $detail[] = 'Sortie diverse : ' . $e(cis_libelle_sorties($_sd));
         $obs = $liv < $dem ? ($liv === 0 ? 'Non livré' : 'Livré partiellement') . ($l['motif_ecart'] ? ' : ' . $e($l['motif_ecart']) : '') : '';
@@ -4168,12 +4204,15 @@ const livreursData = <?= json_encode($flux_ok ? array_map(fn($u) => ['id' => (in
 const depotsPrepData = <?= json_encode($flux_ok ? array_map(fn($d) => ['id' => (int)$d['id'], 'nom' => $d['nom'], 'type' => $d['type'],
     'magasinier' => $d['type'] === 'entrepot' && cflux_entrepot_a_magasinier((int)$d['id'])], $depots_list) : []) ?>;
 let lignesPrep = [], prepCmdId = null, prepCmdNum = '';
+// Cartons de PMMA numérotés scannés, par ligne (index dans lignesPrep).
+let prepCartons = {};
 async function ouvrirPreparation(cmdId, num){
-  prepCmdId = cmdId; prepCmdNum = num;
+  prepCmdId = cmdId; prepCmdNum = num; prepCartons = {};
   document.getElementById('titlePreparation').textContent = `📦 Préparer — ${num}`;
   document.getElementById('alertPreparation').innerHTML = '';
   const d = await ap({action:'get_lignes', cmd_id:cmdId});
   lignesPrep = (d.data||[]); lignesCmd = lignesPrep; currentCmdId = cmdId; sourceInter = null;
+  lignesPrep.forEach((l,i) => { if (l.pmc) prepCartons[i] = [...(l.pmc.choisis || [])]; });
   document.getElementById('lignesPreparation').innerHTML = lignesPrep.map((l,i) => blocPrep(l,i)).join('');
   lignesPrep.forEach((l,i) => majPrepLigne(i));
   document.getElementById('modalPreparation').style.display = 'flex';
@@ -4277,12 +4316,75 @@ function majPrepLigne(i){
     return;
   }
   const q = l.prepare_at ? l.quantite_livree : (l.qte_bobines ?? l.quantite);
+  const cartBox = l.pmc ? `<div style="margin-top:8px;border-top:1px dashed var(--border);padding-top:8px">
+      <label for="prepScan${i}" style="font-size:12px;font-weight:700;color:var(--navy)"><i class="ph ph-barcode" aria-hidden="true"></i> Cartons numérotés</label>
+      <input id="prepScan${i}" class="form-control" list="prepListe${i}" autocomplete="off" placeholder="Scanner un carton"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();ajouterCartonPrep(${i});}" onchange="ajouterCartonPrep(${i})"
+        style="margin-top:3px;font-family:monospace;font-size:12.5px;border-radius:8px">
+      <datalist id="prepListe${i}"></datalist>
+      <div id="prepCartons${i}" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px"></div>
+      <div id="prepCartInfo${i}" role="status" aria-live="polite" style="font-size:11.5px;color:var(--muted);margin-top:4px"></div>
+    </div>` : '';
   cell.innerHTML = fait + `<label style="font-size:12px;font-weight:700;color:var(--navy)">Quantité préparée *</label>
     <input type="number" class="form-control prep-qte" data-idx="${i}" value="${q}" min="0" max="${l.quantite}" step="1" oninput="majMotifPrep(${i})"
       style="border-radius:8px;text-align:center;font-weight:800;margin-top:3px" ${l.qte_bobines!==undefined?'readonly title="Quantité issue des bobines choisies"':''}>
     <input type="text" class="form-control prep-motif" data-idx="${i}" placeholder="Motif de l'écart *" value="${escB(l.motif_ecart||'')}" style="display:none;margin-top:6px;font-size:12px;border-radius:8px;border-color:var(--warning)">
-    <div id="prepStock${i}" role="status" aria-live="polite" style="font-size:12px;margin-top:6px"></div>`;
+    <div id="prepStock${i}" role="status" aria-live="polite" style="font-size:12px;margin-top:6px"></div>${cartBox}`;
   majMotifPrep(i);
+  if (l.pmc) majCartonsPrep(i, false);
+}
+// Dépôt d'où sort la ligne (celui choisi dans « Sort de », sinon le sien).
+function depotPrep(i){
+  const sel = document.querySelector(`.prep-depot[data-idx="${i}"]`);
+  return sel ? sel.value : String(lignesPrep[i].depot_effectif || '');
+}
+function cartonsDepotPrep(i){
+  const l = lignesPrep[i], d = (l.pmc && l.pmc.depots) ? l.pmc.depots[depotPrep(i)] : null;
+  return d || {cartons: [], hors: 0};
+}
+function ajouterCartonPrep(i){
+  const inp = document.getElementById('prepScan' + i);
+  const num = (inp.value || '').toUpperCase().replace(/\s+/g, '').replace(/[\u2010\u2011\u2013\u2014_]/g, '-');
+  if (!num) return;
+  inp.value = '';
+  const info = document.getElementById('prepCartInfo' + i);
+  const k = cartonsDepotPrep(i).cartons.find(c => c[0] === num);
+  if ((prepCartons[i] || []).includes(num)) { info.innerHTML = `<span style="color:var(--danger-d);font-weight:700">${escB(num)} est déjà scanné.</span>`; return; }
+  if (!k) { info.innerHTML = `<span style="color:var(--danger-d);font-weight:700">${escB(num)} : pas disponible à ce dépôt (inconnu, déjà réservé ou ailleurs).</span>`; return; }
+  (prepCartons[i] = prepCartons[i] || []).push(num);
+  majCartonsPrep(i, true);
+  inp.focus();
+}
+function retirerCartonPrep(i, num){
+  prepCartons[i] = (prepCartons[i] || []).filter(n => n !== num);
+  majCartonsPrep(i, true);
+}
+// Liste, quantité préparée et récapitulatif de la ligne d'après les cartons scannés.
+function majCartonsPrep(i, ajusterQte){
+  const l = lignesPrep[i], dep = cartonsDepotPrep(i), parNum = Object.fromEntries(dep.cartons);
+  // Changement de dépôt : les cartons d'un autre dépôt ne partent pas d'ici.
+  prepCartons[i] = (prepCartons[i] || []).filter(n => n in parNum);
+  const liste = document.getElementById('prepListe' + i);
+  if (liste) liste.innerHTML = dep.cartons.filter(c => !prepCartons[i].includes(c[0])).map(c => `<option value="${escB(c[0])}">`).join('');
+  const box = document.getElementById('prepCartons' + i);
+  if (box) box.innerHTML = prepCartons[i].map(n => `<span style="background:#EEF2FF;color:#3730A3;border-radius:6px;padding:2px 6px;font-family:monospace;font-size:11.5px;display:inline-flex;align-items:center;gap:4px">${escB(n)}
+      <button type="button" onclick="retirerCartonPrep(${i},'${escB(n)}')" aria-label="Retirer le carton ${escB(n)}" style="border:none;background:none;cursor:pointer;color:#3730A3;padding:0;line-height:1">×</button></span>`).join('');
+  const unites = prepCartons[i].reduce((t, n) => t + (parNum[n] || 0), 0);
+  const q = document.querySelector(`.prep-qte[data-idx="${i}"]`);
+  // La quantité ne baisse jamais d'elle-même (le reste part hors carton) ;
+  // elle monte seulement pour couvrir les cartons scannés, sans dépasser la commande.
+  if (ajusterQte && q) {
+    const couvre = Math.min(l.quantite, Math.ceil(unites / l.pmc.unites_par));
+    if (couvre > (parseInt(q.value) || 0)) { q.value = couvre; majMotifPrep(i); }
+  }
+  const besoin = q ? (parseInt(q.value) || 0) * l.pmc.unites_par : 0;
+  const info = document.getElementById('prepCartInfo' + i);
+  if (!info) return;
+  const vrac = Math.max(0, besoin - unites);
+  info.innerHTML = `${prepCartons[i].length} carton(s) : <strong style="color:var(--text)">${unites} unités</strong>`
+    + (vrac > 0 ? ` · ${vrac} hors carton${vrac > dep.hors ? ` <span style="color:var(--danger-d);font-weight:700">(seulement ${dep.hors} hors carton au dépôt : scannez les cartons)</span>` : ''}` : '')
+    + (unites > besoin && besoin > 0 ? ` <span style="color:var(--danger-d);font-weight:700">(plus que la quantité préparée)</span>` : '')
+    + ` · ${dep.cartons.length - prepCartons[i].length} autre(s) disponible(s)`;
 }
 // Stock du dépôt d'où sort la ligne (celui choisi dans « Sort de », sinon le sien).
 function stockPrep(i){
@@ -4296,6 +4398,7 @@ function stockPrep(i){
 }
 function majMotifPrep(i){
   const l = lignesPrep[i], q = document.querySelector(`.prep-qte[data-idx="${i}"]`), m = document.querySelector(`.prep-motif[data-idx="${i}"]`);
+  if (l.pmc && q && document.activeElement === q) majCartonsPrep(i, false);
   if (q && m) m.style.display = (parseInt(q.value)||0) !== l.quantite ? '' : 'none';
   const box = document.getElementById(`prepStock${i}`), s = stockPrep(i);
   if (!box) return;
@@ -4315,6 +4418,7 @@ async function enregistrerPreparation(btn){
     const q = document.querySelector(`.prep-qte[data-idx="${i}"]`);
     if (q) {
       o.preparer = true; o.quantite = parseInt(q.value)||0;
+      if (l.pmc) o.cartons = prepCartons[i] || [];
       const m = document.querySelector(`.prep-motif[data-idx="${i}"]`);
       o.motif = m ? m.value.trim() : '';
       if (o.quantite !== l.quantite && !o.motif) { manque++; if (m) m.style.borderColor = 'var(--danger-d)'; }
@@ -4591,6 +4695,7 @@ async function voirDetail(id, numero, versEcarts) {
         ${esc(l.libelle)}
         <div style="font-size:12px;color:var(--muted);font-weight:400">${esc(l.type_article||'article')} · ${esc(l.unite)}</div>
         ${(l.bobines||[]).length?`<div style="font-size:12px;color:#075985;font-weight:600;margin-top:2px">Bobines : <span style="font-family:monospace">${l.bobines.map(b=>esc(b.numero)).join(', ')}</span></div>`:''}
+        ${(l.cartons||[]).length?`<div style="font-size:12px;color:#3730A3;font-weight:600;margin-top:2px">Cartons : ${l.cartons.map(k=>`<span style="font-family:monospace">${esc(k.numero)}</span> <span style="font-weight:400;color:var(--muted)">(${esc(k.etat)})</span>`).join(', ')}</div>`:''}
       </td>
       <td style="background:${bg};padding:8px 10px;border-bottom:1px solid var(--border);text-align:center;font-weight:800;font-size:14px;color:var(--navy)">${qte}</td>`;
 
@@ -5677,6 +5782,10 @@ async function receptionner(id, numero){
         <div style="font-size:12.5px;color:var(--muted)">Expédié : <strong style="color:var(--navy)">${l.livre} ${esc(l.unite || '')}</strong></div>
       </div>`;
     let corps;
+    const cartons = (l.cartons || []).length ? `<div style="font-size:12.5px;color:var(--muted);margin:6px 0 4px">Cartons numérotés : décochez ceux qui ne sont pas arrivés.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:4px">${l.cartons.map(k =>
+          `<label style="display:flex;align-items:center;gap:6px;font-family:monospace;font-size:13px;cursor:pointer">
+             <input type="checkbox" class="rec-cart" data-ligne="${l.id}" data-qte="${k.quantite}" value="${k.id}" checked onchange="majReceptionCartons(${l.id})" aria-label="Carton ${esc(k.numero)} reçu"> ${esc(k.numero)}</label>`).join('')}</div>` : '';
     if (l.bobines.length) {
       corps = `<div style="font-size:12.5px;color:var(--muted);margin:6px 0 4px">Décochez les rouleaux qui ne sont pas arrivés :</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px 14px">${l.bobines.map(b =>
@@ -5694,12 +5803,24 @@ async function receptionner(id, numero){
           </span>
         </div>`;
     }
-    return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px">${tete}${corps}
+    return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px">${tete}${cartons}${corps}
         <div id="rec-motif-wrap-${l.id}" style="display:none;margin-top:8px">
           <input type="text" class="form-control" id="rec-motif-${l.id}" placeholder="Motif du manque (obligatoire)" maxlength="250" aria-label="Motif du manque pour ${esc(l.libelle)}">
         </div></div>`;
   }).join('');
   document.getElementById('receptionLignesBox').style.display = '';
+}
+// Cartons décochés : la quantité reçue en tient compte (le reste peut encore être corrigé).
+function majReceptionCartons(id){
+  const l = receptionLignes.find(x => x.id === id);
+  if (!l) return;
+  const manq = [...document.querySelectorAll(`.rec-cart[data-ligne="${id}"]`)].filter(c => !c.checked)
+                 .reduce((t, c) => t + (parseInt(c.dataset.qte) || 0), 0);
+  const recu = Math.max(0, l.livre - Math.ceil(manq / (l.unites_par || 1)));
+  const sel = document.getElementById('rec-etat-' + id);
+  sel.value = recu >= l.livre ? 'tout' : (recu === 0 ? 'rien' : 'partiel');
+  majReceptionLigne(id);
+  if (sel.value === 'partiel') document.getElementById('rec-qte-' + id).value = recu;
 }
 function majReceptionLigne(id){
   const l = receptionLignes.find(x => x.id === id);
@@ -5732,7 +5853,9 @@ function lireReception(){
       if (isNaN(q) || q < 0 || q >= l.livre) throw new Error(`Quantité reçue de « ${l.libelle} » : entre 0 et ${l.livre - 1} pour une réception partielle.`);
     }
     if (q < l.livre && !motif) throw new Error(`Indiquez le motif du manque pour « ${l.libelle} ».`);
-    out.push({ligne_id:l.id, quantite_recue:q, motif: q < l.livre ? motif : ''});
+    const o = {ligne_id:l.id, quantite_recue:q, motif: q < l.livre ? motif : ''};
+    if ((l.cartons || []).length) o.cartons = [...document.querySelectorAll(`.rec-cart[data-ligne="${l.id}"]:checked`)].map(c => parseInt(c.value));
+    out.push(o);
   }
   return out;
 }
