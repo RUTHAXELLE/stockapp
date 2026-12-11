@@ -4,6 +4,10 @@
 //  Export Excel des points journaliers : un tableau par site
 //  (VP, Camions, Semi-rem., Motos, Engins, Plaques, Duplicatas,
 //  Observations) avec la ligne TOTAL, sur une date ou une période.
+//  Période : jour, semaine (lundi → dimanche), mois, année ou dates
+//  libres. Le détail suit la période : par jour (semaine), par semaine
+//  et par jour (mois), par mois (année). Pour un seul site, chaque
+//  détail tient en un tableau (une ligne par jour, semaine ou mois).
 //  Ne compte que les points 18h (et les points reconstitués depuis
 //  OptoPlate), comme le tableau de bord.
 // ============================================================
@@ -28,11 +32,44 @@ $is_coord = (($user['role_slug'] ?? '') === 'coordinateur_site');
 
 // ── Paramètres
 $re_date = '/^\d{4}-\d{2}-\d{2}$/';
-$du = (string)($_GET['du'] ?? date('Y-m-d'));
-$au = (string)($_GET['au'] ?? $du);
-if (!preg_match($re_date, $du) || !strtotime($du)) $du = date('Y-m-d');
-if (!preg_match($re_date, $au) || !strtotime($au)) $au = $du;
-if ($au < $du) [$du, $au] = [$au, $du];
+$pje_mois = ['', 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août',
+             'septembre', 'octobre', 'novembre', 'décembre'];
+$periode = (string)($_GET['periode'] ?? 'perso');
+if (!in_array($periode, ['jour', 'semaine', 'mois', 'annee', 'perso'], true)) $periode = 'perso';
+$jour_ref = (string)($_GET['jour'] ?? date('Y-m-d'));
+if (!preg_match($re_date, $jour_ref) || !strtotime($jour_ref)) $jour_ref = date('Y-m-d');
+$annee = (int)($_GET['annee'] ?? date('Y'));
+if ($annee < 2000 || $annee > 2100) $annee = (int)date('Y');
+$mois  = max(1, min(12, (int)($_GET['mois'] ?? date('n'))));
+$periode_titre = '';
+switch ($periode) {
+    case 'jour':
+        $du = $au = $jour_ref;
+        break;
+    case 'semaine':   // semaine ISO contenant le jour choisi, lundi → dimanche
+        $lundi = new DateTime($jour_ref);
+        $lundi->modify('-' . ((int)$lundi->format('N') - 1) . ' days');
+        $du = $lundi->format('Y-m-d');
+        $au = (clone $lundi)->modify('+6 days')->format('Y-m-d');
+        $periode_titre = 'Point hebdomadaire — semaine ' . (int)$lundi->format('W');
+        break;
+    case 'mois':
+        $du = sprintf('%04d-%02d-01', $annee, $mois);
+        $au = date('Y-m-t', strtotime($du));
+        $periode_titre = 'Point mensuel — ' . $pje_mois[$mois] . ' ' . $annee;
+        break;
+    case 'annee':
+        $du = "$annee-01-01";
+        $au = "$annee-12-31";
+        $periode_titre = 'Point annuel — ' . $annee;
+        break;
+    default:
+        $du = (string)($_GET['du'] ?? date('Y-m-d'));
+        $au = (string)($_GET['au'] ?? $du);
+        if (!preg_match($re_date, $du) || !strtotime($du)) $du = date('Y-m-d');
+        if (!preg_match($re_date, $au) || !strtotime($au)) $au = $du;
+        if ($au < $du) [$du, $au] = [$au, $du];
+}
 // Garde-fou : un an au plus.
 if ((strtotime($au) - strtotime($du)) / 86400 > 366) {
     http_response_code(400);
@@ -49,7 +86,9 @@ $dup_ok  = db_colonne_existe('op_points_journaliers', 'total_engins_duplicata');
 $post_ok = db_colonne_existe('op_points_journaliers', 'total_engins_postimmat');
 $sp_ok   = db_colonne_existe('op_points_journaliers', 'sans_production');
 
-$statuts = $avec_soumis ? ['valide', 'soumis'] : ['valide'];
+// Un point soumis au superviseur est « en_attente_validation » (le statut
+// « soumis » n'existe pas : l'option ne ramenait rien).
+$statuts = $avec_soumis ? ['valide', 'en_attente_validation'] : ['valide'];
 $in_st   = implode(',', array_fill(0, count($statuts), '?'));
 
 $points = db_fetch_all(
@@ -88,7 +127,12 @@ if ($avec_sans_point) {
 function pje_observation(array $p): string {
     $parts = [];
     if (!empty($p['sans_production'])) {
-        $parts[] = 'Sans production' . (!empty($p['motif_sans_production']) ? ' : ' . $p['motif_sans_production'] : '');
+        // Libellés de PJ_MOTIFS_SANS_PROD (pages/operations/point_journalier.php).
+        $motifs = ['jour_ferie' => 'Jour férié', 'panne_systeme' => 'Panne du système',
+                   'coupure_electricite' => "Coupure d'électricité", 'absence_personnel' => 'Absence de personnel',
+                   'rupture_stock' => 'Rupture de stock', 'site_ferme' => 'Site fermé', 'autre' => 'Autre'];
+        $m = (string)($p['motif_sans_production'] ?? '');
+        $parts[] = 'Sans production' . ($m !== '' ? ' : ' . ($motifs[$m] ?? $m) : '');
     }
     // Observations saisies : liste JSON [{type, texte}] (comme point_pdf.php),
     // ou texte libre des anciens points.
@@ -123,8 +167,39 @@ function pje_cumuler(array &$ligne, array $p, array $cles): void {
     if ($o !== '') $ligne['obs'][] = $o;
 }
 
-$par_site = [];   // site_nom => ligne
-$par_jour = [];   // date => site_nom => ligne
+// Détail selon la période : grain => libellé de la feuille.
+$grains = match ($periode) {
+    'jour'    => [],
+    'mois'    => ['semaine' => 'Par semaine', 'jour' => 'Par jour'],
+    'annee'   => ['mois' => 'Par mois'],
+    default   => $du === $au ? [] : ['jour' => 'Par jour'],
+};
+$jours_fr = ['Monday' => 'lundi', 'Tuesday' => 'mardi', 'Wednesday' => 'mercredi', 'Thursday' => 'jeudi',
+             'Friday' => 'vendredi', 'Saturday' => 'samedi', 'Sunday' => 'dimanche'];
+/** Clé de regroupement d'une date pour un grain (triable). */
+function pje_cle(string $grain, string $date): string {
+    return match ($grain) {
+        'semaine' => date('o-\WW', strtotime($date)),
+        'mois'    => substr($date, 0, 7),
+        default   => $date,
+    };
+}
+/** Libellé d'une clé de regroupement (la semaine est bornée à la période). */
+function pje_libelle(string $grain, string $cle, string $du, string $au, array $mois_fr, array $jours_fr): string {
+    $f = fn(string $d) => date('d/m', strtotime($d));
+    if ($grain === 'semaine') {
+        [$o, $w] = explode('-W', $cle);
+        $l = new DateTime(); $l->setISODate((int)$o, (int)$w);
+        $deb = max($du, $l->format('Y-m-d'));
+        $fin = min($au, $l->modify('+6 days')->format('Y-m-d'));
+        return 'Semaine ' . (int)$w . ' (' . $f($deb) . ' – ' . $f($fin) . ')';
+    }
+    if ($grain === 'mois') return ucfirst($mois_fr[(int)substr($cle, 5, 2)]) . ' ' . substr($cle, 0, 4);
+    return ucfirst(strtr(date('l', strtotime($cle)), $jours_fr)) . ' ' . date('d/m/Y', strtotime($cle));
+}
+
+$par_site  = [];  // site_nom => ligne
+$par_grain = [];  // grain => clé => site_nom => ligne
 foreach ($points as $p) {
     $nom = $p['site_nom'];
     $par_site[$nom] ??= $vide + ['obs' => []];
@@ -135,8 +210,18 @@ foreach ($points as $p) {
         $i = count($par_site[$nom]['obs']) - 1;
         $par_site[$nom]['obs'][$i] = date('d/m', strtotime($p['date_point'])) . ' : ' . $par_site[$nom]['obs'][$i];
     }
-    $par_jour[$p['date_point']][$nom] ??= $vide + ['obs' => []];
-    pje_cumuler($par_jour[$p['date_point']][$nom], $p, $cles);
+    foreach (array_keys($grains) as $g) {
+        $k = pje_cle($g, $p['date_point']);
+        $par_grain[$g][$k][$nom] ??= $vide + ['obs' => []];
+        $ref = &$par_grain[$g][$k][$nom];
+        $n_avant = count($ref['obs']);
+        pje_cumuler($ref, $p, $cles);
+        if ($g !== 'jour' && count($ref['obs']) > $n_avant) {
+            $i = count($ref['obs']) - 1;
+            $ref['obs'][$i] = date('d/m', strtotime($p['date_point'])) . ' : ' . $ref['obs'][$i];
+        }
+        unset($ref);
+    }
 }
 foreach ($sites_sans_point as $s) {
     if (!isset($par_site[$s['nom']])) {
@@ -243,6 +328,7 @@ function pje_mise_en_page(Worksheet $ws, string $col_fin): void {
 
 $fmt = fn(string $d) => date('d/m/Y', strtotime($d));
 $periode_lib = $du === $au ? 'du ' . $fmt($du) : 'du ' . $fmt($du) . ' au ' . $fmt($au);
+$titre_base  = $periode_titre !== '' ? $periode_titre . ' (' . $periode_lib . ')' : 'Point journalier ' . $periode_lib;
 $site_lib = $site_id ? (string)db_fetch_value("SELECT nom FROM sites WHERE id=?", [$site_id]) : 'Tous les sites';
 $statut_lib = $avec_soumis ? 'points 18h validés et soumis' : 'points 18h validés';
 
@@ -252,36 +338,59 @@ $book->getProperties()->setCreator('ERP EMUCI')->setTitle('Points journaliers ' 
 $ws = $book->getActiveSheet();
 $ws->setTitle($du === $au ? date('d-m-Y', strtotime($du)) : 'Synthèse');
 $ws->setShowGridlines(false);
-$titre = 'Point journalier ' . $periode_lib . ' — ' . $site_lib;
+$titre = $titre_base . ' — ' . $site_lib;
 $r = pje_tableau($ws, 1, $titre, $par_site, $colonnes, $cles, $col_fin, $navy, $vert, $blanc, $avec_sans_point);
 $ws->setCellValue("A$r", 'Source : ' . $statut_lib . '. Édité le ' . date('d/m/Y à H:i') . ' par '
     . trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? '')) . '.');
 $ws->getStyle("A$r")->getFont()->setItalic(true)->setSize(9)->getColor()->setRGB('7F7F7F');
 pje_mise_en_page($ws, $col_fin);
 
-// Sur une période : un tableau par jour, à la suite, sur une seconde feuille.
-if ($du !== $au) {
-    $wj = $book->createSheet();
-    $wj->setTitle('Par jour');
-    $wj->setShowGridlines(false);
-    $r = 1;
-    if (!$par_jour) {
-        $wj->setCellValue('A1', 'Aucun point sur la période.');
+// Détail de la période, une feuille par grain. Un seul site : un tableau,
+// une ligne par jour / semaine / mois (jusqu'à aujourd'hui, les jours sans
+// point en gris). Plusieurs sites : un tableau par jour / semaine / mois.
+$fin_liste = min($au, date('Y-m-d'));
+foreach ($grains as $g => $titre_feuille) {
+    $wd = $book->createSheet();
+    $wd->setTitle($titre_feuille);
+    $wd->setShowGridlines(false);
+    $groupes = $par_grain[$g] ?? [];
+    ksort($groupes);
+    if ($site_id) {
+        $cles_liste = [];
+        for ($d = $du; $d <= $fin_liste; $d = date('Y-m-d', strtotime($d . ' +1 day')))
+            $cles_liste[pje_cle($g, $d)] = true;
+        $lignes = [];
+        foreach (array_keys($cles_liste + $groupes) as $k) {
+            $lignes[$k] = !empty($groupes[$k]) ? current($groupes[$k]) : $vide + ['obs' => ['Aucun point 18h']];
+        }
+        ksort($lignes);
+        $lib_lignes = [];
+        foreach ($lignes as $k => $l) $lib_lignes[pje_libelle($g, (string)$k, $du, $au, $pje_mois, $jours_fr)] = $l;
+        $col_g = ['jour' => 'Jour', 'semaine' => 'Semaine', 'mois' => 'Mois'][$g];
+        $colonnes_g = [$col_g => null] + array_slice($colonnes, 1, null, true);
+        pje_tableau($wd, 1, $titre_feuille . ' — ' . $site_lib . ' (' . $periode_lib . ')', $lib_lignes,
+                    $colonnes_g, $cles, $col_fin, $navy, $vert, $blanc, true);
+    } else {
+        $r = 1;
+        if (!$groupes) $wd->setCellValue('A1', 'Aucun point sur la période.');
+        foreach ($groupes as $k => $lignes) {
+            ksort($lignes, SORT_NATURAL | SORT_FLAG_CASE);
+            $r = pje_tableau($wd, $r, pje_libelle($g, (string)$k, $du, $au, $pje_mois, $jours_fr), $lignes,
+                             $colonnes, $cles, $col_fin, $navy, $vert, $blanc, false);
+        }
     }
-    foreach ($par_jour as $date => $lignes) {
-        ksort($lignes, SORT_NATURAL | SORT_FLAG_CASE);
-        $jour = ucfirst(strtr(date('l', strtotime($date)), [
-            'Monday' => 'lundi', 'Tuesday' => 'mardi', 'Wednesday' => 'mercredi', 'Thursday' => 'jeudi',
-            'Friday' => 'vendredi', 'Saturday' => 'samedi', 'Sunday' => 'dimanche']));
-        $r = pje_tableau($wj, $r, $jour . ' ' . $fmt($date), $lignes, $colonnes, $cles, $col_fin, $navy, $vert, $blanc, false);
-    }
-    pje_mise_en_page($wj, $col_fin);
+    pje_mise_en_page($wd, $col_fin);
 }
 $book->setActiveSheetIndex(0);
 
 audit_log($user['id'], 'EXPORT', 'op_points_journaliers', null, "Export points journaliers $periode_lib ($site_lib)");
 
-$nom_fichier = 'points_journaliers_' . ($du === $au ? $du : "{$du}_au_{$au}") . '.xlsx';
+$nom_fichier = 'points_journaliers_' . match ($periode) {
+    'semaine' => 'semaine_' . date('o-\WW', strtotime($du)),
+    'mois'    => 'mois_' . substr($du, 0, 7),
+    'annee'   => 'annee_' . substr($du, 0, 4),
+    default   => $du === $au ? $du : "{$du}_au_{$au}",
+} . '.xlsx';
 header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 header('Content-Disposition: attachment; filename="' . $nom_fichier . '"');
 header('Cache-Control: max-age=0');

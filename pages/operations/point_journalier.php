@@ -2362,17 +2362,45 @@ foreach($points as $p):
     <div class="mbody">
       <p style="font-size:13px;color:var(--muted);margin:0 0 14px">
         Un tableau par site (VP, camions, semi-remorques, motos, duplicatas, post-immat, engins, plaques, films, PMMA et rivets endommagés, observations)
-        avec la ligne total. Seuls les points 18h comptent. Sur plusieurs jours, une seconde feuille
-        reprend le détail jour par jour.
+        avec la ligne total. Seuls les points 18h comptent.
       </p>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
-        <label style="font-size:12px;font-weight:600">Du
-          <input type="date" name="du" value="<?= h($pj_exp_du) ?>" required class="form-control" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px">
+      <?php
+        $pje_an_min = (int)substr((string)(db_fetch_value("SELECT MIN(date_point) FROM op_points_journaliers") ?: date('Y-m-d')), 0, 4);
+        $pje_mois_noms = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+        $pje_champ = 'width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white';
+      ?>
+      <div class="pje-periodes" role="radiogroup" aria-label="Période de l'export">
+        <?php foreach (['jour' => 'Jour', 'semaine' => 'Semaine', 'mois' => 'Mois', 'annee' => 'Année', 'perso' => 'Dates libres'] as $v => $lib): ?>
+        <label><input type="radio" name="periode" value="<?= $v ?>" onchange="pjeChoix()" <?= $v === 'jour' ? 'checked' : '' ?>><span><?= $lib ?></span></label>
+        <?php endforeach; ?>
+      </div>
+      <div data-pje="jour semaine" style="margin-bottom:12px">
+        <label style="font-size:12px;font-weight:600;display:block"><span id="pjeLibJour">Jour</span>
+          <input type="date" name="jour" id="pjeJour" value="<?= h($pj_exp_au) ?>" max="<?= date('Y-m-d') ?>" oninput="pjeChoix()" class="form-control" style="<?= $pje_champ ?>">
         </label>
-        <label style="font-size:12px;font-weight:600">Au
-          <input type="date" name="au" value="<?= h($pj_exp_au) ?>" required class="form-control" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px">
+        <div id="pjeSemaine" style="font-size:12px;color:#475569;margin-top:5px"></div>
+      </div>
+      <div data-pje="mois annee" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+        <label data-pje="mois" style="font-size:12px;font-weight:600">Mois
+          <select name="mois" class="form-control" style="<?= $pje_champ ?>">
+            <?php foreach ($pje_mois_noms as $i => $m): ?><option value="<?= $i + 1 ?>" <?= $i + 1 === (int)date('n') ? 'selected' : '' ?>><?= ucfirst($m) ?></option><?php endforeach; ?>
+          </select>
+        </label>
+        <label style="font-size:12px;font-weight:600">Année
+          <select name="annee" class="form-control" style="<?= $pje_champ ?>">
+            <?php for ($a = (int)date('Y'); $a >= min($pje_an_min, (int)date('Y')); $a--): ?><option value="<?= $a ?>"><?= $a ?></option><?php endfor; ?>
+          </select>
         </label>
       </div>
+      <div data-pje="perso" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+        <label style="font-size:12px;font-weight:600">Du
+          <input type="date" name="du" value="<?= h($pj_exp_du) ?>" class="form-control" style="<?= $pje_champ ?>">
+        </label>
+        <label style="font-size:12px;font-weight:600">Au
+          <input type="date" name="au" value="<?= h($pj_exp_au) ?>" class="form-control" style="<?= $pje_champ ?>">
+        </label>
+      </div>
+      <p id="pjeContenu" style="font-size:12px;color:#475569;margin:0 0 12px"></p>
       <?php if($role_slug_pj !== 'coordinateur_site'): ?>
       <label style="font-size:12px;font-weight:600;display:block;margin-bottom:12px">Site
         <select name="site" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white">
@@ -2397,6 +2425,53 @@ foreach($points as $p):
     </form>
   </div>
 </div>
+<style>
+.pje-periodes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.pje-periodes label{cursor:pointer}
+.pje-periodes input{position:absolute;opacity:0;pointer-events:none}
+.pje-periodes span{display:inline-block;padding:6px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:12.5px;font-weight:600;color:#334155;background:white}
+.pje-periodes input:checked + span{background:var(--navy);border-color:var(--navy);color:white}
+.pje-periodes input:focus-visible + span{outline:2px solid var(--blue);outline-offset:2px}
+</style>
+<script>
+// Export : la période choisie affiche son sélecteur et dit ce que contiendra le fichier.
+function pjeChoix(){
+  const f = document.querySelector('#mExportPj form');
+  const per = f.querySelector('input[name=periode]:checked').value;
+  try { localStorage.setItem('pjExportPeriode', per); } catch(e) {}
+  f.querySelectorAll('[data-pje]').forEach(el => {
+    const vis = el.dataset.pje.split(' ').includes(per);
+    el.style.display = vis ? '' : 'none';
+    el.querySelectorAll('input,select').forEach(c => c.disabled = !vis);
+  });
+  f.querySelector('[name=du]').required = f.querySelector('[name=au]').required = per === 'perso';
+  document.getElementById('pjeLibJour').textContent = per === 'semaine' ? 'Semaine contenant le' : 'Jour';
+  const sem = document.getElementById('pjeSemaine');
+  sem.textContent = '';
+  const j = document.getElementById('pjeJour').value;
+  if (per === 'semaine' && j) {
+    const d = new Date(j + 'T12:00:00'), lun = new Date(d);
+    lun.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const dim = new Date(lun); dim.setDate(lun.getDate() + 6);
+    const o = {weekday:'short', day:'2-digit', month:'2-digit'};
+    sem.textContent = 'Du ' + lun.toLocaleDateString('fr-FR', o) + ' au ' + dim.toLocaleDateString('fr-FR', o);
+  }
+  document.getElementById('pjeContenu').textContent = {
+    jour:    'Fichier : le point du jour.',
+    semaine: 'Fichier : synthèse de la semaine, puis le détail par jour.',
+    mois:    'Fichier : synthèse du mois, puis le détail par semaine et par jour.',
+    annee:   "Fichier : synthèse de l'année, puis le détail par mois.",
+    perso:   'Fichier : synthèse de la période, puis le détail par jour.'
+  }[per];
+}
+(function(){
+  let per = 'jour';
+  try { per = localStorage.getItem('pjExportPeriode') || 'jour'; } catch(e) {}
+  const r = document.querySelector('#mExportPj input[name=periode][value="' + per + '"]');
+  if (r) r.checked = true;
+  pjeChoix();
+})();
+</script>
 <?php endif; ?>
 
 <div class="modal-overlay" id="mEndommagement">
