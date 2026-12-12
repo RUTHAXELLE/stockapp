@@ -450,12 +450,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             json_response(false, "Utilisateur introuvable dans l'annuaire des agents.");
         $date_achat   = trim($_POST['date_achat']           ?? '');
         $prix_achat   = (float)($_POST['prix_achat']        ?? 0);
-        // statut_stock dérivé automatiquement — pas du formulaire
+        // Statut stock : celui choisi dans la fiche (« En stock », « Affecté »,
+        // « En utilisation »). Il était recalculé d'après le site seul, si
+        // bien qu'un équipement remis « En stock » sur son site reprenait son
+        // statut précédent. Sans site, il est en stock ; HS prime toujours.
+        $st_saisi = trim((string)($_POST['statut_stock'] ?? ''));
+        $st_saisi = in_array($st_saisi, ['en_stock', 'affecte', 'en_utilisation'], true) ? $st_saisi : '';
         if ($etat === 'hs')   $statut_stock = 'hs';
         elseif (!$site_id)    $statut_stock = 'en_stock';
-        else                  $statut_stock = 'affecte';
-        // Un équipement en utilisation le reste tant qu'il ne passe pas HS
-        // ni ne quitte son site (le formulaire ne connaît pas ce statut).
+        else                  $statut_stock = $st_saisi ?: 'affecte';
+        // Sans choix transmis, un équipement en utilisation le reste tant
+        // qu'il ne passe pas HS ni ne quitte son site.
         $avant = null;
         if ($action === 'modifier') {
             // L'équipement doit être actif et de la catégorie affichée : le
@@ -470,7 +475,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 if ((int)$avant['site_id'] !== (int)$site_id)
                     json_response(false, "Cet équipement est en cours d'affectation : son site ne se modifie pas ici.");
                 if ($statut_stock !== 'hs') $statut_stock = $st_avant;
-            } elseif ($statut_stock === 'affecte' && $st_avant === 'en_utilisation' && (int)$avant['site_id'] === (int)$site_id) {
+            } elseif ($st_saisi === '' && $statut_stock === 'affecte' && $st_avant === 'en_utilisation' && (int)$avant['site_id'] === (int)$site_id) {
                 $statut_stock = 'en_utilisation';
             }
         }
@@ -1243,9 +1248,11 @@ async function confirmerCycle(btn){
       <div class="form-group">
         <label>Statut stock</label>
         <select class="form-control" id="eStatutStock">
-          <option value="affecte">Affecté (en service)</option>
           <option value="en_stock">📦 En stock (disponible)</option>
+          <option value="affecte">Affecté au site</option>
+          <option value="en_utilisation">En utilisation</option>
         </select>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:3px">Sans site, l'équipement est en stock.</div>
       </div>
       <div class="form-group">
         <label>Date achat</label>
@@ -1371,7 +1378,7 @@ function modifierEquip(e){
   document.getElementById('eEmplacement').value=e.emplacement||'';
   document.getElementById('eEtat').value=e.etat||'bon';
   remplirAgent(e.agent_id||null);
-  document.getElementById('eStatutStock').value=e.statut_stock||'affecte';
+  document.getElementById('eStatutStock').value=['en_stock','affecte','en_utilisation'].includes(e.statut_stock)?e.statut_stock:'affecte';
   document.getElementById('eDate').value=e.date_acquisition||'';
   document.getElementById('ePrix').value=e.prix_achat||0;
   document.getElementById('eAlert').innerHTML='';

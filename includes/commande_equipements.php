@@ -60,6 +60,15 @@ function ceq_sql_libre(string $e = 'e'): string {
                  AND rc.statut IN ('en_attente_livraison','prete_enlevement'))";
 }
 
+/**
+ * Condition SQL « au stock central » (alias $e) : sans site, ou dans un
+ * dépôt (entrepôt, magasin). Un équipement « en stock » sur un site est le
+ * stock de ce site : il ne part pas avec une commande.
+ */
+function ceq_sql_central(string $e = 'e'): string {
+    return "($e.site_id IS NULL OR $e.site_id IN (SELECT id FROM sites WHERE type IN ('entrepot','magasin')))";
+}
+
 /** Normalise un numéro scanné (casse, espaces, tirets typographiques). */
 function ceq_normaliser(string $n): string {
     return strtoupper(str_replace(["\u{2010}", "\u{2011}", "\u{2013}", "\u{2014}", '_'], '-', preg_replace('/\s+/', '', $n)));
@@ -74,7 +83,7 @@ function ceq_types_en_stock(string $categorie): array {
     return db_fetch_all(
         "SELECT n.id, n.libelle, COUNT(*) AS stock_global
            FROM equipements e JOIN nomenclatures n ON n.id = e.nomenclature_id
-          WHERE e.categorie = ? AND " . ceq_sql_libre('e') . "
+          WHERE e.categorie = ? AND " . ceq_sql_libre('e') . " AND " . ceq_sql_central('e') . "
           GROUP BY n.id, n.libelle ORDER BY n.libelle", [$categorie]);
 }
 
@@ -85,7 +94,7 @@ function ceq_disponibles(int $nomenclature_id, string $categorie, int $ligne_id 
         "SELECT e.id, e.numero_serie_interne AS numero, e.numero_serie_origine AS origine
            FROM equipements e
           WHERE e.nomenclature_id = ? AND e.categorie = ? AND e.statut_stock = 'en_stock' AND e.actif = 1
-            AND ((" . ceq_sql_libre('e') . ") OR e.commande_ligne_id = ?)
+            AND " . ceq_sql_central('e') . " AND ((" . ceq_sql_libre('e') . ") OR e.commande_ligne_id = ?)
           ORDER BY e.numero_serie_interne", [$nomenclature_id, $categorie, $ligne_id]);
 }
 
@@ -135,6 +144,8 @@ function ceq_preparer_ligne(array $l, array $numeros, int $q): void {
             throw new Exception("Équipement $num : c'est un(e) « " . ($e['type_lib'] ?? '?') . " », la ligne demande « {$l['libelle']} ».");
         if ($e['statut_stock'] !== 'en_stock' || (int)$e['actif'] !== 1)
             throw new Exception("Équipement $num : il n'est pas en stock, il ne peut pas partir.");
+        if (!db_fetch_value("SELECT 1 FROM equipements e WHERE e.id = ? AND " . ceq_sql_central('e'), [(int)$e['id']]))
+            throw new Exception("Équipement $num : il est en stock sur un site, pas au stock central.");
         $pris = db_fetch_value("SELECT rc.numero_commande FROM equipements e
                                   JOIN commande_lignes rl ON rl.id = e.commande_ligne_id JOIN commandes rc ON rc.id = rl.commande_id
                                  WHERE e.id = ? AND NOT (" . ceq_sql_libre('e') . ")", [(int)$e['id']]);
