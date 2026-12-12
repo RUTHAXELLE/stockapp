@@ -1052,6 +1052,16 @@ $unread = count($notifs);
   [data-theme="dark"] .main-wrap [style*="linear-gradient(270deg,var(--navy)"] {
     background: linear-gradient(270deg, #3B5098, transparent) !important;
   }
+  /* Liste avec saisie et recherche (selectRecherche) */
+  .srch-wrap{position:relative}
+  .srch-liste{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;max-height:300px;overflow-y:auto;margin:0;padding:4px;list-style:none;
+    background:var(--card,#fff);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 28px rgba(6,3,58,.14)}
+  .srch-liste li{padding:8px 10px;border-radius:7px;cursor:pointer;font-size:13px;line-height:1.35;color:var(--text)}
+  .srch-liste li small{display:block;color:var(--muted);font-size:11.5px}
+  .srch-liste li.act,.srch-liste li:hover{background:#EEF2FF}
+  .srch-liste li.vide{cursor:default;color:var(--muted)}
+  .srch-liste li.vide:hover{background:none}
+  [data-theme="dark"] .srch-liste li.act,[data-theme="dark"] .srch-liste li:hover{background:#2D4060}
   </style>
 
   <script>
@@ -1073,6 +1083,87 @@ $unread = count($notifs);
     div.textContent = (message == null || message === '') ? 'Erreur' : String(message);
     el.innerHTML = '';
     el.appendChild(div);
+  }
+
+  /* Remplace un <select> par une zone de saisie : la liste se filtre au fil
+     de la frappe (code ou libellé, sans accents ni casse, plusieurs mots).
+     Le <select>, masqué, garde la valeur et reçoit l'événement change ; ses
+     options sont relues à chaque ouverture (listes rechargées par la page).
+     Après un changement de valeur par le code : select._sync(). */
+  function selectRecherche(id, placeholder) {
+    var sel = document.getElementById(id);
+    if (!sel || sel.dataset.recherche) return;
+    sel.dataset.recherche = '1';
+    var norm = function (s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
+    var options = function () {
+      return Array.prototype.filter.call(sel.options, function (o) { return o.value; })
+        .map(function (o) { return {v: o.value, t: o.text.trim().replace(/\s+/g, ' ')}; });
+    };
+    var lab = document.querySelector('label[for="' + id + '"]') || (sel.parentNode && sel.parentNode.querySelector('label'));
+    var wrap = document.createElement('div'); wrap.className = 'srch-wrap';
+    sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel);
+    var inp = document.createElement('input');
+    inp.type = 'text'; inp.className = 'form-control'; inp.placeholder = placeholder || 'Rechercher…';
+    inp.autocomplete = 'off'; inp.id = id + 'Saisie'; inp.style.cssText = sel.style.cssText;
+    sel.style.display = 'none';
+    inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list');
+    inp.setAttribute('aria-expanded', 'false'); inp.setAttribute('aria-controls', id + 'Liste');
+    if (lab) lab.setAttribute('for', inp.id);
+    var ul = document.createElement('ul'); ul.className = 'srch-liste'; ul.id = id + 'Liste';
+    ul.setAttribute('role', 'listbox'); ul.hidden = true;
+    wrap.appendChild(inp); wrap.appendChild(ul);
+    var vis = [], act = -1;
+    function ouvrir(o) { ul.hidden = !o; inp.setAttribute('aria-expanded', o ? 'true' : 'false'); }
+    function marquer() {
+      Array.prototype.forEach.call(ul.children, function (li, i) {
+        li.classList.toggle('act', i === act); li.setAttribute('aria-selected', i === act ? 'true' : 'false');
+      });
+      if (act >= 0) { inp.setAttribute('aria-activedescendant', id + 'Opt' + act); ul.children[act].scrollIntoView({block: 'nearest'}); }
+      else inp.removeAttribute('aria-activedescendant');
+    }
+    function choisir(o) {
+      sel.value = o.v; inp.value = o.t; ouvrir(false);
+      sel.dispatchEvent(new Event('change'));
+    }
+    function rendre() {
+      var mots = norm(inp.value).split(/\s+/).filter(Boolean);
+      vis = options().filter(function (o) { return mots.every(function (m) { return norm(o.t).indexOf(m) >= 0; }); }).slice(0, 60);
+      act = vis.length ? 0 : -1;
+      ul.innerHTML = '';
+      if (!vis.length) {
+        var vide = document.createElement('li'); vide.className = 'vide';
+        var sans = Array.prototype.find.call(sel.options, function (o) { return !o.value && o.text.trim() && !/^—/.test(o.text.trim()); });
+        vide.textContent = sans ? sans.text.trim() : 'Aucun résultat';
+        ul.appendChild(vide);
+      }
+      vis.forEach(function (o, i) {
+        var li = document.createElement('li'); li.setAttribute('role', 'option'); li.id = id + 'Opt' + i;
+        li.textContent = o.t;
+        li.addEventListener('mousedown', function (e) { e.preventDefault(); choisir(o); });
+        ul.appendChild(li);
+      });
+      marquer(); ouvrir(true);
+    }
+    inp.addEventListener('input', function () {
+      if (sel.value) { sel.value = ''; sel.dispatchEvent(new Event('change')); }
+      rendre();
+    });
+    inp.addEventListener('focus', function () { if (!sel.value) rendre(); });
+    inp.addEventListener('click', function () { if (ul.hidden) rendre(); });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (ul.hidden) { rendre(); return; }
+        if (vis.length) { act = (act + (e.key === 'ArrowDown' ? 1 : vis.length - 1)) % vis.length; marquer(); }
+      } else if (e.key === 'Enter') {
+        if (!ul.hidden && act >= 0) { e.preventDefault(); choisir(vis[act]); }
+      } else if (e.key === 'Escape') ouvrir(false);
+    });
+    inp.addEventListener('blur', function () { setTimeout(function () { ouvrir(false); }, 120); });
+    sel._sync = function () {
+      var o = options().find(function (x) { return x.v === sel.value; });
+      inp.value = o ? o.t : ''; ouvrir(false);
+    };
   }
 
   /* Appliquer le thème sauvegardé avant le rendu pour éviter le flash */
