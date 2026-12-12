@@ -4308,7 +4308,11 @@ function majPrepLigne(i){
   if (l.statut_ligne === 'rejete' || l.quantite <= 0) { cell.innerHTML = `<div style="font-size:12.5px;color:var(--muted)">${l.quantite<=0?'Entièrement en sortie diverse':'Non servie'}</div>`; return; }
   const fait = l.prepare_at ? `<div style="font-size:12px;color:var(--success-d);font-weight:700;margin-bottom:4px">✅ Préparée : ${l.quantite_livree} ${escB(l.unite||'')}${l.prepare_par_nom?' · '+escB(l.prepare_par_nom):''}</div>` : '';
   if (!prepParMoi(l, i)) {
-    cell.innerHTML = fait || `<div style="font-size:12.5px;color:#b45309;font-weight:600">À préparer par ${l.preparateur==='site'?'le site fournisseur':(l.preparateur==='entrepot'?"l'entrepôt":'le gestionnaire de stock')}</div>`;
+    // Préparée par un autre (entrepôt, site fournisseur) : le stock du dépôt
+    // choisi reste affiché, pour décider d'où faire sortir la ligne.
+    const s = stockPrep(i);
+    const stk = s ? `<div style="font-size:12px;margin-top:4px;${s.n < l.quantite ? 'color:var(--danger-d);font-weight:700' : 'color:var(--muted)'}">${s.n < l.quantite ? '<i class="ph ph-warning" aria-hidden="true"></i> ' : ''}Stock à ${escB(s.nom || 'ce dépôt')} : <strong style="color:${s.n < l.quantite ? 'inherit' : 'var(--text)'}">${s.n} ${escB(l.unite || '')}</strong>${s.n < l.quantite ? ' (insuffisant)' : ''}</div>` : '';
+    cell.innerHTML = (fait || `<div style="font-size:12.5px;color:#b45309;font-weight:600">À préparer par ${l.preparateur==='site'?'le site fournisseur':(l.preparateur==='entrepot'?"l'entrepôt":'le gestionnaire de stock')}</div>`) + stk;
     return;
   }
   if (estRouleau(l.type_article) && !(l.bobines||[]).length) {
