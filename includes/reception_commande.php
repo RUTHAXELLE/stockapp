@@ -266,6 +266,11 @@ function rcp_preparer(int $cmd_id, array $saisie): array {
             foreach ($l['cartons'] as $k)
                 if (!in_array((int)$k['id'], $coches, true)) { $cart_manq[] = (int)$k['id']; $u_manq += (int)$k['quantite']; }
             $u_decl = ($l['livre'] - $recu) * max(1, (int)$l['unites_par']);
+            // Équipements numérotés : chaque manquant est désigné ; sinon le site
+            // recevrait tous les équipements partis pour une quantité moindre.
+            if (!empty($l['equipements']) && $u_manq < $u_decl)
+                throw new Exception("« {$l['libelle']} » : $u_decl manquant(s) déclaré(s), " . count($cart_manq)
+                    . " équipement(s) décoché(s). Décochez les équipements qui ne sont pas arrivés.");
             if ($u_manq > $u_decl)
                 throw new Exception(!empty($l['equipements'])
                     ? "« {$l['libelle']} » : " . count($cart_manq) . " équipement(s) décoché(s), mais le manque déclaré n'est que de $u_decl. Corrigez la quantité reçue."

@@ -41,7 +41,7 @@ $site_appro_ok = fn(int $id): bool => in_array($id, array_map('intval', array_co
 // sql/migration_historique_entrees.sql pas encore jouée), rien n'est écrit.
 $riv_mvt = function (int $site_id, string $type, string $mvt, int $qte, int $solde, string $notes) use ($user): void {
     static $table = null;
-    $table ??= (bool)db_fetch_value("SELECT to_regclass('public.mouvements_rivets') IS NOT NULL");
+    $table ??= (bool)db_fetch_value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'mouvements_rivets'");
     if (!$table) return;
     db_query("INSERT INTO mouvements_rivets (site_id, type_rivet, type_mouvement, quantite, solde_apres, notes, created_by)
               VALUES (?,?,?,?,?,?,?)", [$site_id, $type, $mvt, $qte, $solde, $notes !== '' ? $notes : null, $user['id']]);

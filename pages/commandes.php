@@ -4425,7 +4425,7 @@ function majEquipPrep(i){
   if (liste) liste.innerHTML = l.ceq.dispo.filter(e => !pris.includes(e[0])).map(e => `<option value="${escB(e[0])}">${e[1] ? escB(e[1]) : ''}</option>`).join('');
   const box = document.getElementById('prepEquip' + i);
   if (box) box.innerHTML = pris.map(n => `<span style="background:#EEF2FF;color:#3730A3;border-radius:6px;padding:2px 6px;font-family:monospace;font-size:11.5px;display:inline-flex;align-items:center;gap:4px">${escB(n)}
-      <button type="button" onclick="retirerEquipPrep(${i},'${escB(n)}')" aria-label="Retirer l'équipement ${escB(n)}" style="border:none;background:none;cursor:pointer;color:#3730A3;padding:0;line-height:1">×</button></span>`).join('');
+      <button type="button" data-num="${escB(n)}" onclick="retirerEquipPrep(${i},this.dataset.num)" aria-label="Retirer l'équipement ${escB(n)}" style="border:none;background:none;cursor:pointer;color:#3730A3;padding:0;line-height:1">×</button></span>`).join('');
   const q = document.querySelector(`.prep-qte[data-idx="${i}"]`);
   if (q) { q.value = pris.length; majMotifPrep(i); }
   const info = document.getElementById('prepEqInfo' + i);

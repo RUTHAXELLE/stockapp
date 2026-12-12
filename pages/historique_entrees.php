@@ -37,7 +37,8 @@ $page_title  = 'Historique des entrées de stock';
 $active_page = 'historique_entrees';
 
 // ── Sources
-$table_existe = fn(string $t): bool => (bool)db_fetch_value("SELECT to_regclass(?) IS NOT NULL", ['public.' . $t]);
+$table_existe = fn(string $t): bool => (bool)db_fetch_value(
+    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?", [$t]);
 $voir_bobines = can('bobines', 'can_read') || can('vignette', 'can_read');
 $SOURCES = [
     'article' => ['Articles',  'Réception fournisseur (page Articles)', 'ph-cube'],
@@ -49,19 +50,21 @@ $SOURCES = [
 if (!$voir_bobines) unset($SOURCES['bobine']);
 
 $magasin_id = (int)(db_fetch_value("SELECT id FROM sites WHERE type='magasin' AND actif=1 ORDER BY id LIMIT 1") ?? 0);
+// Les articles (articles, mouvements_stock) sont en utf8mb4_general_ci, les
+// autres tables en utf8mb4_unicode_ci : sans COLLATE, MySQL refuse l'UNION.
 $branches = [];
 if ($table_existe('mouvements_stock'))
     $branches['article'] =
         "SELECT m.created_at AS dt, 'article' AS source, COALESCE(m.site_id, $magasin_id) AS site_id,
-                a.libelle AS produit, a.code AS detail, m.quantite, a.unite, NULL::integer AS solde_apres,
-                m.reference, m.notes, m.created_by
+                a.libelle COLLATE utf8mb4_unicode_ci AS produit, a.code COLLATE utf8mb4_unicode_ci AS detail, m.quantite, a.unite COLLATE utf8mb4_unicode_ci AS unite, CAST(NULL AS SIGNED) AS solde_apres,
+                m.reference COLLATE utf8mb4_unicode_ci AS reference, m.notes COLLATE utf8mb4_unicode_ci AS notes, m.created_by
            FROM mouvements_stock m JOIN articles a ON a.id = m.article_id
           WHERE m.type_mouvement IN ('reception_fourn', 'entree')";
 if ($table_existe('feb_receptions'))
     $branches['achat'] =
-        "SELECT CAST(r.date_reception AS timestamp) AS dt, 'achat' AS source, fs.site_id,
-                COALESCE(a.libelle, fl.designation) AS produit, 'FEB ' || f.numero AS detail, r.quantite_recue AS quantite,
-                COALESCE(a.unite, '') AS unite, NULL::integer AS solde_apres,
+        "SELECT CAST(r.date_reception AS DATETIME) AS dt, 'achat' AS source, fs.site_id,
+                COALESCE(a.libelle COLLATE utf8mb4_unicode_ci, fl.designation) AS produit, CONCAT('FEB ', f.numero) AS detail, r.quantite_recue AS quantite,
+                COALESCE(a.unite COLLATE utf8mb4_unicode_ci, '') AS unite, CAST(NULL AS SIGNED) AS solde_apres,
                 r.bon_livraison AS reference, r.observation AS notes, r.recu_par AS created_by
            FROM feb_receptions r
            JOIN feb_suivi fs ON fs.id = r.feb_suivi_id
@@ -71,7 +74,7 @@ if ($table_existe('feb_receptions'))
 if ($table_existe('stock_pmma'))
     $branches['pmma'] =
         "SELECT sp.created_at AS dt, 'pmma' AS source, sp.site_id, sp.type_pmma AS produit, NULL AS detail,
-                sp.quantite, 'unités' AS unite, NULL::integer AS solde_apres, NULL AS reference, sp.notes, sp.created_by
+                sp.quantite, 'unités' AS unite, CAST(NULL AS SIGNED) AS solde_apres, NULL AS reference, sp.notes, sp.created_by
            FROM stock_pmma sp WHERE sp.type_mouvement = 'entree'";
 if ($table_existe('mouvements_rivets'))
     $branches['rivet'] =
@@ -96,7 +99,7 @@ $f_site   = (int)($_GET['site'] ?? 0);
 $f_q      = trim((string)($_GET['q'] ?? ''));
 
 $union = $f_source !== '' ? ($branches[$f_source] ?? null) : ($branches ? implode("\nUNION ALL\n", $branches) : null);
-$where  = ["e.dt >= ?", "e.dt < CAST(? AS date) + 1"];
+$where  = ["e.dt >= ?", "e.dt < DATE_ADD(?, INTERVAL 1 DAY)"];
 $params = [$f_du, $f_au];
 if ($f_site) { $where[] = "e.site_id = ?"; $params[] = $f_site; }
 if ($f_q !== '') {

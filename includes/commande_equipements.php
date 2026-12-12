@@ -137,8 +137,11 @@ function ceq_preparer_ligne(array $l, array $numeros, int $q): void {
     // La préparation refaite repart de zéro.
     db_query("UPDATE equipements SET commande_ligne_id = NULL WHERE commande_ligne_id = ? AND statut_stock = 'en_stock'", [$lid]);
     foreach ($numeros as $num) {
+        // MySQL : la colonne est en utf8mb4_unicode_ci (insensible à la casse) ;
+        // sans UPPER() l'index unique sert, et FOR UPDATE ne verrouille que
+        // cette ligne au lieu de toute la table.
         $e = db_fetch_one("SELECT e.*, n.libelle AS type_lib FROM equipements e LEFT JOIN nomenclatures n ON n.id = e.nomenclature_id
-                            WHERE UPPER(e.numero_serie_interne) = ? FOR UPDATE OF e", [$num]);
+                            WHERE e.numero_serie_interne = ? FOR UPDATE OF e", [$num]);
         if (!$e) throw new Exception("Équipement $num inconnu.");
         if ((int)$e['nomenclature_id'] !== $nom || $e['categorie'] !== $cat)
             throw new Exception("Équipement $num : c'est un(e) « " . ($e['type_lib'] ?? '?') . " », la ligne demande « {$l['libelle']} ».");
