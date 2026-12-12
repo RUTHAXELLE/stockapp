@@ -21,6 +21,7 @@ require_once __DIR__ . '/commande_bobines.php';
 require_once __DIR__ . '/reception_commande.php';
 require_once __DIR__ . '/commande_inter_site.php';
 require_once __DIR__ . '/pmma_cartons.php';
+require_once __DIR__ . '/commande_equipements.php';
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/audit.php';
 require_once __DIR__ . '/app_parametres.php';
@@ -417,6 +418,8 @@ function cflux_enlever(array $cmd, array $user, ?string $transporteur = null): s
             if (!$src && ($dep = cflux_depot_ligne($cmd, $l))) { $dep_rouleaux[(int)$l['id']] = $dep; $depots[$dep] = true; }
             continue;
         }
+        // Équipements numérotés scannés à la préparation : en transit.
+        if (ceq_categorie_ligne($l)) { ceq_expedier($cmd, $l, $q, (int)$user['id']); continue; }
         $dep = cflux_depot_ligne($cmd, $l);
         if (!$dep || rcp_cle_stock($l) === null) continue;     // pas de stock suivi
         db_query("UPDATE commande_lignes SET depot_source_id=? WHERE id=?", [$dep, (int)$l['id']]);

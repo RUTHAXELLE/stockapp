@@ -20,6 +20,7 @@ require_once __DIR__ . '/../includes/referentiels.php';
 require_once __DIR__ . '/../includes/commande_bobines.php';
 require_once __DIR__ . '/../includes/reception_commande.php';
 require_once __DIR__ . '/../includes/articles_equipements.php';
+require_once __DIR__ . '/../includes/commande_equipements.php';
 // Bon de livraison joint par le coordinateur à la réception, archivé en base.
 require_once __DIR__ . '/../includes/upload.php';
 require_once __DIR__ . '/../includes/commande_bl.php';
@@ -1265,6 +1266,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     if ($_dep_l) pmc_preparer_ligne($cmd, $l, (int)$_dep_l, $_nums, $q, (int)$user['id']);
                     elseif ($_nums) throw new Exception("« {$l['libelle']} » : choisissez d'abord d'où elle sort.");
                 }
+                // Équipements numérotés : ceux qui partent sont scannés et réservés.
+                if (ceq_pret() && ceq_categorie_ligne($l))
+                    ceq_preparer_ligne($l, (array)($s['equipements'] ?? []), $q);
                 db_query("UPDATE commande_lignes SET quantite_livree=?, motif_ecart=?, prepare_par=?, prepare_at=NOW() WHERE id=?",
                     [$q, $q !== (int)$l['quantite'] ? $motif : null, $user['id'], (int)$l['id']]);
                 $faites++;
@@ -1650,6 +1654,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             $nb_ecarts_rec = $plan_rec ? rcp_appliquer($cmd_id, $plan_rec, (int)$user['id']) : 0;
             // Cartons de PMMA numérotés : reçus sur le site, sauf ceux décochés.
             $nb_cart_rec = pmc_receptionner($cmd, $plan_rec, (int)$user['id']);
+            // Équipements numérotés : affectés au site, sauf ceux décochés.
+            $nb_eq_rec = ceq_receptionner($cmd, $plan_rec);
             // Le site est crédité du reçu déclaré (à défaut, du livré).
             $q_rec = rcp_disponible() ? 'COALESCE(cl.quantite_recue, cl.quantite_livree)' : 'cl.quantite_livree';
             // Bobines des lignes « bobine » : elles passent au site maintenant,
@@ -1725,6 +1731,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 $msg .= " | Équipements créés : $nb_equip_op";
             if ($nb_cart_rec > 0)
                 $msg .= " | Cartons de PMMA : $nb_cart_rec, en stock sur le site";
+            if ($nb_eq_rec > 0)
+                $msg .= " | Équipements : $nb_eq_rec, affectés au site";
             if ($nb_ecarts_rec > 0)
                 $msg .= " | ⚠️ $nb_ecarts_rec manque(s) signalé(s) au gestionnaire de stock";
             json_response(true, $msg);
@@ -1877,7 +1885,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $bob = cmdbob_par_ligne($cmd_id);
         $bob_recu = cmdbob_par_ligne($cmd_id, 'recu');
         $_cartons = pmc_par_commande($cmd_id);
+        $_equips  = ceq_par_commande($cmd_id);
+        $_etat_e  = ['en_stock' => 'réservé', 'en_transit' => 'en transit', 'affecte' => 'reçu', 'perdu' => 'perdu'];
         foreach ($lgns as &$_l) {
+            $_l['equipements'] = array_map(fn($e) => ['numero' => $e['numero'], 'etat' => $_etat_e[$e['statut_stock']] ?? $e['statut_stock']],
+                                           $_equips[(int)$_l['id']] ?? []);
             $_l['cartons'] = array_map(fn($k) => ['numero' => $k['numero'], 'etat' => pmc_libelle_etat((string)$k['etat'])],
                                        $_cartons[(int)$_l['id']] ?? []);
             $_l['bobines'] = cmdbob_est_rouleau($_l['type_article'])
@@ -1904,8 +1916,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         $cmd_id = (int)($_POST['cmd_id'] ?? 0);
         $_cmd_v = db_fetch_one("SELECT * FROM commandes WHERE id=?", [$cmd_id]);
         if (!cmd_visible($_cmd_v, $site_force)) json_response(false, 'Commande introuvable.');
+        // article_id d'une ligne d'équipement désigne un type d'équipement, pas un article.
         $lignes = db_fetch_all("SELECT cl.*, a.stock_global AS stock_central FROM commande_lignes cl
-            LEFT JOIN articles a ON a.id=cl.article_id WHERE cl.commande_id=? ORDER BY cl.id", [$cmd_id]);
+            LEFT JOIN articles a ON a.id=cl.article_id AND cl.type_article NOT IN ('equipement_informatique','equipement_operationnel')
+            WHERE cl.commande_id=? ORDER BY cl.id", [$cmd_id]);
         $bob = cmdbob_par_ligne($cmd_id);
         // Lignes sœurs (même article, pas encore préparées) : le partage entre
         // dépôts en cours, repris par l'action 'partager_depots'.
@@ -1969,6 +1983,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                     }
                     if ($_a_cartons) $_l['pmc'] = $_pmc;
                 }
+            }
+            // Équipements numérotés : numéros disponibles à scanner, et ceux déjà réservés.
+            if (ceq_pret() && ($_cat_e = ceq_categorie_ligne($_l)) && $flux_ok
+                && (!empty($_l['peut_preparer']) || !empty($_l['prepare_at']))) {
+                $_nom_e = ceq_nomenclature_ligne($_l);
+                $_l['ceq'] = ['choisis' => ceq_reserves_ligne((int)$_l['id']),
+                              'dispo'   => $_nom_e ? array_map(fn($e) => [$e['numero'], (string)($e['origine'] ?? '')],
+                                                               ceq_disponibles($_nom_e, $_cat_e, (int)$_l['id'])) : []];
             }
             $_l['peut_sd'] = $cis_ok && $is_gestionnaire && empty($_cmd_v['site_source_id'])
                 && $_cmd_v['statut'] === 'en_attente_livraison' && $_l['statut_ligne'] === 'valide'
@@ -2546,6 +2568,13 @@ $_cat_art = [];
 foreach (db_fetch_all("SELECT a.id, f.libelle FROM articles a JOIN familles_achat f ON f.id = a.famille_id") as $_r)
     $_cat_art[(int)$_r['id']] = ART_FAMILLES_EQUIPEMENT[mb_strtolower(trim((string)$_r['libelle']))][0] ?? null;
 $articles_cmd = $equip_informatique_list = $equip_operationnel_list = [];
+// Équipements déjà enregistrés (pages Équipements), proposés par type avec
+// le nombre en stock : les numéros qui partent sont scannés à la préparation.
+foreach (['informatique' => 'equip_informatique_list', 'operationnel' => 'equip_operationnel_list'] as $_cat_e => $_var)
+    foreach (ceq_types_en_stock($_cat_e) as $_t)
+        ${$_var}[] = ['id' => (int)$_t['id'], 'libelle' => $_t['libelle'], 'unite' => 'UNITE', 'prix_unitaire' => 0,
+                      'stock_global' => (int)$_t['stock_global'], 'stock_site' => 0, 'derniere' => 0, 'conso' => 0,
+                      'ligne_type' => 'equipement_' . $_cat_e, 'numerote' => 1];
 foreach ($articles_dispo as $_a) {
     $_c = $_cat_art[(int)$_a['id']] ?? null;
     if ($_c === 'informatique')     $equip_informatique_list[] = $_a + ['ligne_type' => 'article'];
@@ -2554,7 +2583,7 @@ foreach ($articles_dispo as $_a) {
 }
 $familles_equip = [];
 foreach (ART_FAMILLES_EQUIPEMENT as $_f => $_r) $familles_equip[$_r[0]] = mb_strtoupper(mb_substr($_f, 0, 1)) . mb_substr($_f, 1);
-unset($_cat_art, $_a, $_c, $_r, $_f);
+unset($_cat_art, $_a, $_c, $_r, $_f, $_cat_e, $_var, $_t);
 
 // Compteurs des etapes KPI : perimetre site uniquement, independant du
 // statut filtre, pour rester exacts et cliquables meme quand un statut
@@ -2862,6 +2891,7 @@ function _bl_pdf(array $cmd): void {
 
     // Cartons de PMMA numérotés de chaque ligne.
     $cartons_bl = pmc_par_commande((int)$cmd['id']);
+    $equip_bl   = ceq_par_commande((int)$cmd['id']);
 
     $depots = array_values(array_unique(array_filter(array_column($lignes, 'depot_nom'))));
     $depot  = $cmd['depot_nom'] ?: ($depots ? implode(', ', $depots) : '-');
@@ -2879,6 +2909,8 @@ function _bl_pdf(array $cmd): void {
         if (!empty($rouleaux[(int)$l['id']])) $detail[] = 'Rouleaux : ' . $e(implode(', ', $rouleaux[(int)$l['id']]));
         if (!empty($cartons_bl[(int)$l['id']]))
             $detail[] = count($cartons_bl[(int)$l['id']]) . ' carton(s) : ' . $e(implode(', ', array_column($cartons_bl[(int)$l['id']], 'numero')));
+        if (!empty($equip_bl[(int)$l['id']]))
+            $detail[] = 'N° : ' . $e(implode(', ', array_column($equip_bl[(int)$l['id']], 'numero')));
         if ($plusieurs_depots && $l['depot_nom']) $detail[] = 'Dépôt : ' . $e($l['depot_nom']);
         if (cis_actif() && ($_sd = cis_sorties_ligne((int)$l['id']))) $detail[] = 'Sortie diverse : ' . $e(cis_libelle_sorties($_sd));
         $obs = $liv < $dem ? ($liv === 0 ? 'Non livré' : 'Livré partiellement') . ($l['motif_ecart'] ? ' : ' . $e($l['motif_ecart']) : '') : '';
@@ -4195,13 +4227,15 @@ const depotsPrepData = <?= json_encode($flux_ok ? array_map(fn($d) => ['id' => (
 let lignesPrep = [], prepCmdId = null, prepCmdNum = '';
 // Cartons de PMMA numérotés scannés, par ligne (index dans lignesPrep).
 let prepCartons = {};
+let prepEquip = {};   // ligne => numéros d'équipements scannés
 async function ouvrirPreparation(cmdId, num){
   prepCmdId = cmdId; prepCmdNum = num; prepCartons = {};
   document.getElementById('titlePreparation').textContent = `📦 Préparer — ${num}`;
   document.getElementById('alertPreparation').innerHTML = '';
   const d = await ap({action:'get_lignes', cmd_id:cmdId});
   lignesPrep = (d.data||[]); lignesCmd = lignesPrep; currentCmdId = cmdId; sourceInter = null;
-  lignesPrep.forEach((l,i) => { if (l.pmc) prepCartons[i] = [...(l.pmc.choisis || [])]; });
+  prepEquip = {};
+  lignesPrep.forEach((l,i) => { if (l.pmc) prepCartons[i] = [...(l.pmc.choisis || [])]; if (l.ceq) prepEquip[i] = [...(l.ceq.choisis || [])]; });
   document.getElementById('lignesPreparation').innerHTML = lignesPrep.map((l,i) => blocPrep(l,i)).join('');
   lignesPrep.forEach((l,i) => majPrepLigne(i));
   document.getElementById('modalPreparation').style.display = 'flex';
@@ -4308,7 +4342,7 @@ function blocPrep(l, i){
     <div style="display:grid;grid-template-columns:1fr 240px;gap:12px;align-items:start">
       <div>
         <div style="font-size:13.5px;font-weight:700;color:var(--navy)">${escB(l.libelle)}</div>
-        <div style="font-size:12px;color:var(--muted)">${(l.sorties||[]).length?'Reste à servir':'Commandé'} : <strong>${l.quantite}</strong> ${escB(l.unite||'')} · ${escB(l.type_article||'article')}</div>
+        <div style="font-size:12px;color:var(--muted)">${(l.sorties||[]).length?'Reste à servir':'Commandé'} : <strong>${l.quantite}</strong> ${escB(l.unite||'')} · ${escB(({equipement_informatique:'équipement informatique',equipement_operationnel:'équipement opérationnel'})[l.type_article]||l.type_article||'article')}</div>
         ${depSel}
         ${(estRouleau(l.type_article)&&(l.bobines||[]).length)?`<div style="font-size:12px;margin-top:3px;color:#075985">Bobines choisies : <strong style="font-family:monospace">${l.bobines.map(b=>escB(b.numero)).join(', ')}</strong></div>`:''}
         ${sorties}${part}${sd}
@@ -4347,15 +4381,57 @@ function majPrepLigne(i){
       <div id="prepCartons${i}" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px"></div>
       <div id="prepCartInfo${i}" role="status" aria-live="polite" style="font-size:11.5px;color:var(--muted);margin-top:4px"></div>
     </div>` : '';
+  const equipBox = l.ceq ? `<div style="margin-top:8px;border-top:1px dashed var(--border);padding-top:8px">
+      <label for="prepEqScan${i}" style="font-size:12px;font-weight:700;color:var(--navy)"><i class="ph ph-barcode" aria-hidden="true"></i> Équipements qui partent *</label>
+      <input id="prepEqScan${i}" class="form-control" list="prepEqListe${i}" autocomplete="off" placeholder="Scanner ou saisir un numéro"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();ajouterEquipPrep(${i});}" onchange="ajouterEquipPrep(${i})"
+        style="margin-top:3px;font-family:monospace;font-size:12.5px;border-radius:8px">
+      <datalist id="prepEqListe${i}"></datalist>
+      <div id="prepEquip${i}" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px"></div>
+      <div id="prepEqInfo${i}" role="status" aria-live="polite" style="font-size:11.5px;color:var(--muted);margin-top:4px"></div>
+    </div>` : '';
   const aussi = (l.peut_repartir && prepDepotMagasinier(l, i) && !l.prepare_at)
     ? `<div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Le magasinier de l'entrepôt peut aussi la préparer.</div>` : '';
   cell.innerHTML = fait + aussi + `<label style="font-size:12px;font-weight:700;color:var(--navy)">Quantité préparée *</label>
     <input type="number" class="form-control prep-qte" data-idx="${i}" value="${q}" min="0" max="${l.quantite}" step="1" oninput="majMotifPrep(${i})"
-      style="border-radius:8px;text-align:center;font-weight:800;margin-top:3px" ${l.qte_bobines!==undefined?'readonly title="Quantité issue des bobines choisies"':''}>
+      style="border-radius:8px;text-align:center;font-weight:800;margin-top:3px" ${l.qte_bobines!==undefined?'readonly title="Quantité issue des bobines choisies"':(l.ceq?'readonly title="Nombre d\'équipements scannés"':'')}>
     <input type="text" class="form-control prep-motif" data-idx="${i}" placeholder="Motif de l'écart *" value="${escB(l.motif_ecart||'')}" style="display:none;margin-top:6px;font-size:12px;border-radius:8px;border-color:var(--warning)">
-    <div id="prepStock${i}" role="status" aria-live="polite" style="font-size:12px;margin-top:6px"></div>${cartBox}`;
+    <div id="prepStock${i}" role="status" aria-live="polite" style="font-size:12px;margin-top:6px"></div>${cartBox}${equipBox}`;
   majMotifPrep(i);
   if (l.pmc) majCartonsPrep(i, false);
+  if (l.ceq) majEquipPrep(i);
+}
+// ── Équipements numérotés : le gestionnaire scanne ceux qui partent.
+function ajouterEquipPrep(i){
+  const inp = document.getElementById('prepEqScan' + i);
+  const num = (inp.value || '').toUpperCase().replace(/\s+/g, '').replace(/[\u2010\u2011\u2013\u2014_]/g, '-');
+  if (!num) return;
+  inp.value = '';
+  const info = document.getElementById('prepEqInfo' + i), l = lignesPrep[i];
+  const e = l.ceq.dispo.find(x => x[0].toUpperCase() === num || (x[1] && x[1].toUpperCase() === num));
+  if (!e) { info.innerHTML = `<span style="color:var(--danger-d);font-weight:700">${escB(num)} : pas disponible (inconnu, autre type, déjà réservé ou pas en stock).</span>`; return; }
+  if ((prepEquip[i] || []).includes(e[0])) { info.innerHTML = `<span style="color:var(--danger-d);font-weight:700">${escB(e[0])} est déjà scanné.</span>`; return; }
+  if ((prepEquip[i] || []).length >= l.quantite) { info.innerHTML = `<span style="color:var(--danger-d);font-weight:700">Déjà ${l.quantite} équipement(s) scanné(s) : la quantité commandée est atteinte.</span>`; return; }
+  (prepEquip[i] = prepEquip[i] || []).push(e[0]);
+  majEquipPrep(i);
+  inp.focus();
+}
+function retirerEquipPrep(i, num){
+  prepEquip[i] = (prepEquip[i] || []).filter(n => n !== num);
+  majEquipPrep(i);
+}
+function majEquipPrep(i){
+  const l = lignesPrep[i], pris = prepEquip[i] = prepEquip[i] || [];
+  const liste = document.getElementById('prepEqListe' + i);
+  if (liste) liste.innerHTML = l.ceq.dispo.filter(e => !pris.includes(e[0])).map(e => `<option value="${escB(e[0])}">${e[1] ? escB(e[1]) : ''}</option>`).join('');
+  const box = document.getElementById('prepEquip' + i);
+  if (box) box.innerHTML = pris.map(n => `<span style="background:#EEF2FF;color:#3730A3;border-radius:6px;padding:2px 6px;font-family:monospace;font-size:11.5px;display:inline-flex;align-items:center;gap:4px">${escB(n)}
+      <button type="button" onclick="retirerEquipPrep(${i},'${escB(n)}')" aria-label="Retirer l'équipement ${escB(n)}" style="border:none;background:none;cursor:pointer;color:#3730A3;padding:0;line-height:1">×</button></span>`).join('');
+  const q = document.querySelector(`.prep-qte[data-idx="${i}"]`);
+  if (q) { q.value = pris.length; majMotifPrep(i); }
+  const info = document.getElementById('prepEqInfo' + i);
+  if (info) info.innerHTML = `${pris.length} scanné(s) sur ${l.quantite} · ${l.ceq.dispo.length - pris.length} autre(s) en stock`
+    + (l.ceq.dispo.length < l.quantite ? ` <span style="color:var(--danger-d);font-weight:700">(stock insuffisant : ${l.ceq.dispo.length} en stock)</span>` : '');
 }
 // Dépôt d'où sort la ligne (celui choisi dans « Sort de », sinon le sien).
 function depotPrep(i){
@@ -4444,6 +4520,7 @@ async function enregistrerPreparation(btn){
     if (q) {
       o.preparer = true; o.quantite = parseInt(q.value)||0;
       if (l.pmc) o.cartons = prepCartons[i] || [];
+      if (l.ceq) o.equipements = prepEquip[i] || [];
       const m = document.querySelector(`.prep-motif[data-idx="${i}"]`);
       o.motif = m ? m.value.trim() : '';
       if (o.quantite !== l.quantite && !o.motif) { manque++; if (m) m.style.borderColor = 'var(--danger-d)'; }
@@ -4721,6 +4798,7 @@ async function voirDetail(id, numero, versEcarts) {
         <div style="font-size:12px;color:var(--muted);font-weight:400">${esc(l.type_article||'article')} · ${esc(l.unite)}</div>
         ${(l.bobines||[]).length?`<div style="font-size:12px;color:#075985;font-weight:600;margin-top:2px">Bobines : <span style="font-family:monospace">${l.bobines.map(b=>esc(b.numero)).join(', ')}</span></div>`:''}
         ${(l.cartons||[]).length?`<div style="font-size:12px;color:#3730A3;font-weight:600;margin-top:2px">Cartons : ${l.cartons.map(k=>`<span style="font-family:monospace">${esc(k.numero)}</span> <span style="font-weight:400;color:var(--muted)">(${esc(k.etat)})</span>`).join(', ')}</div>`:''}
+        ${(l.equipements||[]).length?`<div style="font-size:12px;color:#3730A3;font-weight:600;margin-top:2px">Équipements : ${l.equipements.map(k=>`<span style="font-family:monospace">${esc(k.numero)}</span> <span style="font-weight:400;color:var(--muted)">(${esc(k.etat)})</span>`).join(', ')}</div>`:''}
       </td>
       <td style="background:${bg};padding:8px 10px;border-bottom:1px solid var(--border);text-align:center;font-weight:800;font-size:14px;color:var(--navy)">${qte}</td>`;
 
@@ -5018,6 +5096,7 @@ function onTypeChange(){
   }
   liste.forEach(a=>{
     const lib=a.libelle||a.numero||'—';
+    const aff = a.numerote ? `${lib} — équipement numéroté, ${a.stock_global} en stock` : lib;
     sel.innerHTML+=`<option value="${a.id||''}"
       data-type="${a.ligne_type||type}"
       data-libelle="${lib.replace(/"/g,'&quot;')}"
@@ -5026,7 +5105,7 @@ function onTypeChange(){
       data-stock="${a.stock_global||0}"
       data-derniere="${a.derniere||0}"
       data-conso="${a.conso||0}"
-      data-stock-site="${a.stock_site||0}">${lib}</option>`;
+      data-stock-site="${a.stock_site||0}">${escB(aff)}</option>`;
   });
 }
 // Normalise une unité libre (base de données, souvent minuscule/accentuée)
@@ -5814,7 +5893,7 @@ async function receptionner(id, numero){
         <div style="font-size:12.5px;color:var(--muted)">Expédié : <strong style="color:var(--navy)">${l.livre} ${esc(l.unite || '')}</strong></div>
       </div>`;
     let corps;
-    const cartons = (l.cartons || []).length ? `<div style="font-size:12.5px;color:var(--muted);margin:6px 0 4px">Cartons numérotés : décochez ceux qui ne sont pas arrivés.</div>
+    const cartons = (l.cartons || []).length ? `<div style="font-size:12.5px;color:var(--muted);margin:6px 0 4px">${l.equipements ? 'Équipements' : 'Cartons numérotés'} : décochez ceux qui ne sont pas arrivés.</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:4px">${l.cartons.map(k =>
           `<label style="display:flex;align-items:center;gap:6px;font-family:monospace;font-size:13px;cursor:pointer">
              <input type="checkbox" class="rec-cart" data-ligne="${l.id}" data-qte="${k.quantite}" value="${k.id}" checked onchange="majReceptionCartons(${l.id})" aria-label="Carton ${esc(k.numero)} reçu"> ${esc(k.numero)}</label>`).join('')}</div>` : '';

@@ -25,6 +25,7 @@
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/referentiels.php';
+require_once __DIR__ . '/commande_equipements.php';
 require_once __DIR__ . '/notifications.php';
 require_once __DIR__ . '/commande_bobines.php';
 require_once __DIR__ . '/achats.php';
@@ -196,11 +197,14 @@ function rcp_lignes_a_recevoir(int $cmd_id): array {
             $out[] = ['id' => $lid, 'libelle' => $l['libelle'], 'type_article' => $l['type_article'],
                       'unite' => $l['unite'], 'livre' => (int)$l['quantite_livree'], 'bobines' => $bob[$lid]];
         } elseif ((int)$l['quantite_livree'] > 0) {
-            // Cartons de PMMA numérotés partis avec la ligne : cochés à la réception.
-            $cartons = $l['type_article'] === 'pmma' ? pmc_en_transit_ligne($lid) : [];
+            // Cartons de PMMA numérotés, ou équipements numérotés, partis avec
+            // la ligne : cochés à la réception.
+            $equip   = ceq_categorie_ligne($l) !== null;
+            $cartons = $l['type_article'] === 'pmma' ? pmc_en_transit_ligne($lid) : ($equip ? ceq_en_transit_ligne($lid) : []);
             $out[] = ['id' => $lid, 'libelle' => $l['libelle'], 'type_article' => $l['type_article'],
                       'unite' => $l['unite'], 'livre' => (int)$l['quantite_livree'], 'bobines' => [],
-                      'cartons' => $cartons, 'unites_par' => $cartons ? rcp_unites($l, 1) : 1];
+                      'cartons' => $cartons, 'equipements' => $equip && $cartons,
+                      'unites_par' => $cartons && !$equip ? rcp_unites($l, 1) : 1];
         }
     }
     return $out;
@@ -263,7 +267,9 @@ function rcp_preparer(int $cmd_id, array $saisie): array {
                 if (!in_array((int)$k['id'], $coches, true)) { $cart_manq[] = (int)$k['id']; $u_manq += (int)$k['quantite']; }
             $u_decl = ($l['livre'] - $recu) * max(1, (int)$l['unites_par']);
             if ($u_manq > $u_decl)
-                throw new Exception("« {$l['libelle']} » : " . count($cart_manq) . " carton(s) décoché(s), soit $u_manq unités,"
+                throw new Exception(!empty($l['equipements'])
+                    ? "« {$l['libelle']} » : " . count($cart_manq) . " équipement(s) décoché(s), mais le manque déclaré n'est que de $u_decl. Corrigez la quantité reçue."
+                    : "« {$l['libelle']} » : " . count($cart_manq) . " carton(s) décoché(s), soit $u_manq unités,"
                     . " mais le manque déclaré n'est que de $u_decl unités. Corrigez la quantité reçue.");
         }
         $plan[$lid] = ['recu' => $recu, 'motif' => $recu < $l['livre'] ? $motif : null,
@@ -473,6 +479,8 @@ function rcp_traiter(int $cmd_id, array $decisions, string $notes, array $user, 
             }
             // Cartons de PMMA non reçus de la ligne : remis au dépôt ou perdus.
             if (!$e['bobine_id']) pmc_ecart_traite($e, $dec, (int)$user['id'], $cmd['numero_commande']);
+            // Équipements numérotés non reçus : remis en stock ou perdus.
+            if (!$e['bobine_id']) ceq_ecart_traite($e, $dec, (int)$user['id'], $cmd['numero_commande']);
             if ($dec === 'renvoye')
                 $renvois[(int)$e['commande_ligne_id']] = ($renvois[(int)$e['commande_ligne_id']] ?? 0) + (int)$e['quantite'];
         }
