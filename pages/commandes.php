@@ -2536,39 +2536,25 @@ foreach ($rivet_types as $rt) {
 }
 
 // ── Équipements disponibles (en_stock) avec indicateur site
-// Équipement Informatique / Équipement Opérationnel : deux catégories de
-// commande distinctes, alignées sur equipements.categorie (déjà utilisée
-// pour les permissions et menus de pages/equipements.php).
-$equip_informatique_list = db_fetch_all(
-    "SELECT e.id,
-            CONCAT(n.libelle,' — ',e.numero_serie_interne) AS libelle,
-            'unité' AS unite,
-            0 AS prix_unitaire,
-            1 AS stock_global,
-            CASE WHEN e.site_id=? THEN 1 ELSE 0 END AS stock_site,
-            0 AS derniere,
-            0 AS conso
-     FROM equipements e
-     LEFT JOIN nomenclatures n ON n.id=e.nomenclature_id
-     WHERE e.actif=1 AND e.statut_stock='en_stock' AND e.categorie='informatique'
-     ORDER BY n.libelle, e.numero_serie_interne LIMIT 200",
-    [$_sid ?: 0]
-);
-$equip_operationnel_list = db_fetch_all(
-    "SELECT e.id,
-            CONCAT(n.libelle,' — ',e.numero_serie_interne) AS libelle,
-            'unité' AS unite,
-            0 AS prix_unitaire,
-            1 AS stock_global,
-            CASE WHEN e.site_id=? THEN 1 ELSE 0 END AS stock_site,
-            0 AS derniere,
-            0 AS conso
-     FROM equipements e
-     LEFT JOIN nomenclatures n ON n.id=e.nomenclature_id
-     WHERE e.actif=1 AND e.statut_stock='en_stock' AND e.categorie='operationnel'
-     ORDER BY n.libelle, e.numero_serie_interne LIMIT 200",
-    [$_sid ?: 0]
-);
+// Équipement Informatique / Équipement Opérationnel : le gestionnaire de
+// stock gère ce matériel en articles. Les articles des familles d'équipement
+// (cf. ART_FAMILLES_EQUIPEMENT : « Consommables informatiques »,
+// « Matériel et outillage industriel ») sont proposés dans ces catégories et
+// non plus dans « Article ». La ligne reste une ligne d'article (même stock,
+// même préparation) ; à la réception elle devient des équipements du site.
+$_cat_art = [];
+foreach (db_fetch_all("SELECT a.id, f.libelle FROM articles a JOIN familles_achat f ON f.id = a.famille_id") as $_r)
+    $_cat_art[(int)$_r['id']] = ART_FAMILLES_EQUIPEMENT[mb_strtolower(trim((string)$_r['libelle']))][0] ?? null;
+$articles_cmd = $equip_informatique_list = $equip_operationnel_list = [];
+foreach ($articles_dispo as $_a) {
+    $_c = $_cat_art[(int)$_a['id']] ?? null;
+    if ($_c === 'informatique')     $equip_informatique_list[] = $_a + ['ligne_type' => 'article'];
+    elseif ($_c === 'operationnel') $equip_operationnel_list[] = $_a + ['ligne_type' => 'article'];
+    else                            $articles_cmd[] = $_a;
+}
+$familles_equip = [];
+foreach (ART_FAMILLES_EQUIPEMENT as $_f => $_r) $familles_equip[$_r[0]] = mb_strtoupper(mb_substr($_f, 0, 1)) . mb_substr($_f, 1);
+unset($_cat_art, $_a, $_c, $_r, $_f);
 
 // Compteurs des etapes KPI : perimetre site uniquement, independant du
 // statut filtre, pour rester exacts et cliquables meme quand un statut
@@ -4193,6 +4179,9 @@ const pmmaData     = <?= json_encode(array_values($pmma_list)) ?>;
 const rivetData    = <?= json_encode($rivet_data) ?>;
 const equipDataInfo = <?= json_encode(array_values($equip_informatique_list)) ?>;
 const equipDataOp   = <?= json_encode(array_values($equip_operationnel_list)) ?>;
+// « Article » de la nouvelle commande : sans les familles d'équipement.
+const articlesCmdData = <?= json_encode(array_values($articles_cmd)) ?>;
+const famillesEquip   = <?= json_encode($familles_equip) ?>;
 const voirPrix       = <?= $voir_prix?'true':'false' ?>;
 const siteForce      = <?= $site_force ?>;
 const isSuperviseur  = <?= $is_superviseur?'true':'false' ?>;
@@ -5020,11 +5009,17 @@ function onTypeChange(){
   if(type==='autre'){grpA.style.display='none';grpL.style.display='block';return;}
   grpA.style.display='block'; grpL.style.display='none';
   sel.innerHTML='<option value="">— Sélectionner —</option>';
-  const map = {article:articlesData,bobine:bobinesData,vignette:vignettesData,pmma:pmmaData,rivet:rivetData,equipement_informatique:equipDataInfo,equipement_operationnel:equipDataOp};
-  (map[type]||[]).forEach(a=>{
+  const map = {article:articlesCmdData,bobine:bobinesData,vignette:vignettesData,pmma:pmmaData,rivet:rivetData,equipement_informatique:equipDataInfo,equipement_operationnel:equipDataOp};
+  const liste = map[type]||[];
+  if (!liste.length && type.startsWith('equipement_')) {
+    const fam = famillesEquip[type === 'equipement_informatique' ? 'informatique' : 'operationnel'] || '';
+    sel.innerHTML = `<option value="">Aucun article de la famille « ${escB(fam)} »</option>`;
+    return;
+  }
+  liste.forEach(a=>{
     const lib=a.libelle||a.numero||'—';
     sel.innerHTML+=`<option value="${a.id||''}"
-      data-type="${type}"
+      data-type="${a.ligne_type||type}"
       data-libelle="${lib.replace(/"/g,'&quot;')}"
       data-unite="${escB(a.unite||'unité')}"
       data-prix="${a.prix_unitaire||0}"
@@ -5062,7 +5057,7 @@ function ajouterLigne(){
   const type=document.getElementById('aType').value;
   const qte=parseInt(document.getElementById('aQte').value)||1;
   const unite=document.getElementById('aUnite').value||'unité';
-  let libelle='',articleId=null,prix=0,derniere=0,conso=0,stockSite=0;
+  let libelle='',articleId=null,prix=0,derniere=0,conso=0,stockSite=0,typeLigne=type;
   if(type==='autre'){
     libelle=document.getElementById('aLibre').value.trim();
     if(!libelle){alert('Désignation obligatoire');return;}
@@ -5071,6 +5066,7 @@ function ajouterLigne(){
     const opt=sel.options[sel.selectedIndex];
     if(!opt||!opt.value){alert('Sélectionner un article');return;}
     articleId=opt.value; libelle=opt.dataset.libelle||opt.text;
+    typeLigne=opt.dataset.type||type;   // équipement géré en article : ligne d'article
     prix=parseInt(opt.dataset.prix)||0;
     derniere=parseInt(opt.dataset.derniere)||0;
     conso=parseInt(opt.dataset.conso)||0;
@@ -5080,7 +5076,7 @@ function ajouterLigne(){
   if(lignes.some(l=>l.article_id==articleId&&articleId)){
     if(!confirm(`"${libelle}" est déjà dans la commande. Ajouter quand même ?`))return;
   }
-  lignes.push({type,article_id:articleId,libelle,quantite:qte,unite,prix_unitaire:prix,derniere,conso,stockSite});
+  lignes.push({type:typeLigne,article_id:articleId,libelle,quantite:qte,unite,prix_unitaire:prix,derniere,conso,stockSite});
   renderLignes();
 }
 function renderLignes(){
