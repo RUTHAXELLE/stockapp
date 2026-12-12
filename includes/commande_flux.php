@@ -133,7 +133,9 @@ function cflux_peut_preparer(array $cmd, array $l, array $ctx): bool {
         case 'site':
             return $ctx['coord'] && !empty($cmd['accepte_at']) && (int)$cmd['site_source_id'] === (int)$ctx['site_id'];
         case 'entrepot':
-            return $ctx['magasinier'] && cflux_depot_ligne($cmd, $l) === (int)$ctx['site_id'];
+            // Le magasinier de l'entrepôt, ou le gestionnaire de stock (qui
+            // peut préparer à sa place, en renfort ou en son absence).
+            return ($ctx['magasinier'] && cflux_depot_ligne($cmd, $l) === (int)$ctx['site_id']) || $ctx['gestionnaire'];
         default:
             return $ctx['gestionnaire'];
     }

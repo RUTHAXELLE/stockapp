@@ -1244,7 +1244,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
                 // 2. Préparation : la quantité qui partira.
                 if (empty($s['preparer']) || (int)$l['quantite'] <= 0) continue;
                 if (!cflux_peut_preparer($cmd, $l, $ctx_prep))
-                    throw new Exception("« {$l['libelle']} » est préparée par " . ['site' => 'le site fournisseur', 'entrepot' => "l'entrepôt", 'magasin' => 'le gestionnaire de stock'][cflux_preparateur($cmd, $l)] . '.');
+                    throw new Exception("« {$l['libelle']} » est préparée par " . ['site' => 'le site fournisseur', 'entrepot' => "l'entrepôt ou le gestionnaire de stock", 'magasin' => 'le gestionnaire de stock'][cflux_preparateur($cmd, $l)] . '.');
                 if (cflux_ligne_a_depot($l) && !cflux_depot_ligne($cmd, $l)) throw new Exception("Choisissez d'où sort « {$l['libelle']} ».");
                 if (cmdbob_est_rouleau($l['type_article'])) {
                     $b = $bobs[(int)$l['id']] ?? [];
@@ -4266,12 +4266,17 @@ async function enregistrerPartage(i, btn){
   toast(d.message, 'success');
   await ouvrirPreparation(prepCmdId, prepCmdNum);   // les lignes ont changé : on recharge la préparation
 }
-// Le gestionnaire prépare la ligne si elle ne part pas d'un entrepôt qui a son magasinier.
+// Le gestionnaire prépare toute ligne qu'il répartit, y compris celles d'un
+// entrepôt qui a son magasinier (celui-ci peut aussi la préparer).
 function prepParMoi(l, i){
   if (!l.peut_repartir) return !!l.peut_preparer;
+  return true;
+}
+// Dépôt choisi : un entrepôt qui a son magasinier ?
+function prepDepotMagasinier(l, i){
   const sel = document.querySelector(`.prep-depot[data-idx="${i}"]`);
   const dep = depotsPrepData.find(x => String(x.id) === (sel ? sel.value : String(l.depot_effectif||'')));
-  return !(dep && dep.magasinier);
+  return !!(dep && dep.magasinier);
 }
 function blocPrep(l, i){
   const rej = l.statut_ligne === 'rejete';
@@ -4279,7 +4284,7 @@ function blocPrep(l, i){
   const depSel = l.peut_repartir ? `<div style="display:flex;align-items:center;gap:8px;margin-top:6px">
       <label style="font-size:12px;font-weight:700;color:var(--navy);white-space:nowrap">Sort de *</label>
       <select class="form-control prep-depot" data-idx="${i}" onchange="majPrepLigne(${i})" style="border-radius:8px;font-size:12.5px;padding:4px 8px;height:auto">
-        ${depotsPrepData.map(d => `<option value="${d.id}" ${String(d.id)===String(l.depot_effectif||'')?'selected':''}>${escB(d.nom)} (${d.type==='magasin'?'magasin':'entrepôt'}${d.magasinier?' — préparé par l\'entrepôt':''})</option>`).join('')}
+        ${depotsPrepData.map(d => `<option value="${d.id}" ${String(d.id)===String(l.depot_effectif||'')?'selected':''}>${escB(d.nom)} (${d.type==='magasin'?'magasin':'entrepôt'}${d.magasinier?' — magasinier sur place':''})</option>`).join('')}
       </select></div>` : (l.depot_nom ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">Sort de : <strong>${escB(l.depot_nom)}</strong></div>` : '');
   const sd = (l.peut_sd) ? `<button type="button" class="btn btn-sm" style="margin-top:6px;background:#F5F3FF;color:#5B21B6;border:1.5px solid #DDD6FE" onclick="ouvrirSortie(${i})"><i class="ph ph-arrows-left-right" aria-hidden="true"></i> Sortie diverse</button>` : '';
   // Partage entre dépôts (magasin + entrepôt) : la ligne est découpée, une ligne par dépôt.
@@ -4329,7 +4334,9 @@ function majPrepLigne(i){
       <div id="prepCartons${i}" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px"></div>
       <div id="prepCartInfo${i}" role="status" aria-live="polite" style="font-size:11.5px;color:var(--muted);margin-top:4px"></div>
     </div>` : '';
-  cell.innerHTML = fait + `<label style="font-size:12px;font-weight:700;color:var(--navy)">Quantité préparée *</label>
+  const aussi = (l.peut_repartir && prepDepotMagasinier(l, i) && !l.prepare_at)
+    ? `<div style="font-size:11.5px;color:var(--muted);margin-bottom:4px">Le magasinier de l'entrepôt peut aussi la préparer.</div>` : '';
+  cell.innerHTML = fait + aussi + `<label style="font-size:12px;font-weight:700;color:var(--navy)">Quantité préparée *</label>
     <input type="number" class="form-control prep-qte" data-idx="${i}" value="${q}" min="0" max="${l.quantite}" step="1" oninput="majMotifPrep(${i})"
       style="border-radius:8px;text-align:center;font-weight:800;margin-top:3px" ${l.qte_bobines!==undefined?'readonly title="Quantité issue des bobines choisies"':''}>
     <input type="text" class="form-control prep-motif" data-idx="${i}" placeholder="Motif de l'écart *" value="${escB(l.motif_ecart||'')}" style="display:none;margin-top:6px;font-size:12px;border-radius:8px;border-color:var(--warning)">
