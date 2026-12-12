@@ -4218,10 +4218,33 @@ async function ouvrirPreparation(cmdId, num){
   document.getElementById('modalPreparation').style.display = 'flex';
 }
 // ── Partage d'une ligne entre dépôts (une partie du magasin, une partie de l'entrepôt)
+// Partage en cours sur une ligne : la préparation de la ligne entière (colonne
+// de droite, « Sort de », sortie diverse) est mise de côté, pour ne pas laisser
+// croire que tout sort encore du dépôt affiché.
+function modePartage(i, actif){
+  const cell = document.getElementById(`prepCell${i}`);
+  const sel = document.querySelector(`.prep-depot[data-idx="${i}"]`);
+  if (sel) sel.disabled = actif;
+  document.querySelectorAll(`[data-sd-btn="${i}"]`).forEach(b => b.disabled = actif);
+  if (!cell) return;
+  if (actif) {
+    cell.innerHTML = `<div style="font-size:12.5px;color:#0369A1;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:9px 10px;line-height:1.45">
+        <strong>Partage en cours.</strong><br>Indiquez ci-dessous ce qui sort de chaque dépôt, puis « Enregistrer le partage » :
+        la ligne sera découpée en une ligne par dépôt, chacune préparée à part (quantité, cartons).</div>`;
+  } else majPrepLigne(i);
+}
+function fermerPartage(i){
+  const box = document.getElementById(`partBox${i}`);
+  if (box) box.style.display = 'none';
+  modePartage(i, false);
+}
+function partageOuvert(){
+  return [...document.querySelectorAll('[id^="partBox"]')].some(b => b.style.display !== 'none');
+}
 function ouvrirPartage(i){
   const l = lignesPrep[i], box = document.getElementById(`partBox${i}`);
   if (!box) return;
-  if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+  if (box.style.display !== 'none') { fermerPartage(i); return; }
   const parts = Object.assign({}, l.partage.parts || {});
   // Partie sans dépôt choisi : elle va au dépôt affiché dans « Sort de ».
   if (parts['0'] !== undefined) { const d = String(l.depot_effectif || (depotsPrepData[0]||{}).id); parts[d] = (parts[d]||0) + parts['0']; delete parts['0']; }
@@ -4235,10 +4258,11 @@ function ouvrirPartage(i){
         </div>`; }).join('')
     + `<div id="partInfo${i}" role="status" aria-live="polite" style="font-size:12px;margin:6px 0 8px"></div>
        <div style="display:flex;justify-content:flex-end;gap:8px">
-         <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('partBox${i}').style.display='none'">Annuler</button>
+         <button type="button" class="btn btn-secondary btn-sm" onclick="fermerPartage(${i})">Annuler le partage</button>
          <button type="button" class="btn btn-primary btn-sm" onclick="enregistrerPartage(${i},this)">Enregistrer le partage</button>
        </div>`;
   box.style.display = '';
+  modePartage(i, true);
   majPartage(i);
 }
 function majPartage(i){
@@ -4286,7 +4310,7 @@ function blocPrep(l, i){
       <select class="form-control prep-depot" data-idx="${i}" onchange="majPrepLigne(${i})" style="border-radius:8px;font-size:12.5px;padding:4px 8px;height:auto">
         ${depotsPrepData.map(d => `<option value="${d.id}" ${String(d.id)===String(l.depot_effectif||'')?'selected':''}>${escB(d.nom)} (${d.type==='magasin'?'magasin':'entrepôt'}${d.magasinier?' — magasinier sur place':''})</option>`).join('')}
       </select></div>` : (l.depot_nom ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">Sort de : <strong>${escB(l.depot_nom)}</strong></div>` : '');
-  const sd = (l.peut_sd) ? `<button type="button" class="btn btn-sm" style="margin-top:6px;background:#F5F3FF;color:#5B21B6;border:1.5px solid #DDD6FE" onclick="ouvrirSortie(${i})"><i class="ph ph-arrows-left-right" aria-hidden="true"></i> Sortie diverse</button>` : '';
+  const sd = (l.peut_sd) ? `<button type="button" data-sd-btn="${i}" class="btn btn-sm" style="margin-top:6px;background:#F5F3FF;color:#5B21B6;border:1.5px solid #DDD6FE" onclick="ouvrirSortie(${i})"><i class="ph ph-arrows-left-right" aria-hidden="true"></i> Sortie diverse</button>` : '';
   // Partage entre dépôts (magasin + entrepôt) : la ligne est découpée, une ligne par dépôt.
   const part = (l.peut_repartir && l.partage && depotsPrepData.length > 1)
     ? `${l.partage.n > 1 ? `<div style="font-size:12px;margin-top:4px;color:#0369A1;font-weight:600"><i class="ph ph-split-horizontal" aria-hidden="true"></i> Partagée entre ${l.partage.n} dépôts (${l.partage.total} ${escB(l.unite||'')} au total)</div>` : ''}
@@ -4420,6 +4444,7 @@ function majMotifPrep(i){
     : `<span style="color:var(--muted)">Stock à ${escB(s.nom || 'ce dépôt')} : <strong style="color:var(--text)">${s.n} ${escB(l.unite || '')}</strong></span>`;
 }
 async function enregistrerPreparation(btn){
+  if (partageOuvert()) { afficherAlerte('alertPreparation', "Un partage entre dépôts est en cours : enregistrez-le ou annulez-le d'abord.", 'warning'); return; }
   const out = [];
   let manque = 0;
   lignesPrep.forEach((l,i) => {
