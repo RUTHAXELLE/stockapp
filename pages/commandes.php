@@ -5001,6 +5001,7 @@ function ouvrirReappro(){
   document.getElementById('rQte').value = 1;
   document.getElementById('alertReappro').innerHTML = '';
   document.getElementById('rType').value = 'article';
+  selectRecherche('rArticle', 'Tapez le code ou le nom…');
   onReapproType(); renderReappro();
   document.getElementById('modalReappro').style.display = 'flex';
 }
@@ -5009,6 +5010,7 @@ function onReapproType(){
   const map  = {article:articlesData, bobine:bobinesData, vignette:vignettesData, pmma:pmmaData, rivet:rivetData};
   document.getElementById('rArticle').innerHTML = '<option value="">— Sélectionner —</option>'
     + (map[type]||[]).map(a => `<option value="${escB(String(a.id||''))}" data-libelle="${escB(a.libelle||a.numero||'—')}" data-unite="${escB(a.unite||'')}">${escB(a.libelle||a.numero||'—')}</option>`).join('');
+  document.getElementById('rArticle')._sync?.();   // liste rechargée : la saisie repart à vide
   // Rouleaux : en bobines entières ou en films (vignettes) ; le reste dans l'unité du stock.
   document.getElementById('rUnite').innerHTML = (estRouleau(type) ? ['BOBINE','UNITE'] : ['UNITE','CARTON','BOBINE','BOITE'])
     .map(u => `<option value="${u}">${u}${estRouleau(type) && u==='UNITE' ? (type==='vignette' ? ' (vignettes)' : ' (films)') : ''}</option>`).join('');
