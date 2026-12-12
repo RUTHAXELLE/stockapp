@@ -36,6 +36,16 @@ $sites_appro = $appro_restreint
 // appliquée aussi côté serveur (une requête directe passait avec can_read).
 $can_appro_srv = in_array($role_slug_r, ['admin','superadmin','gestionnaire_stock','superviseur_operation'], true);
 $site_appro_ok = fn(int $id): bool => in_array($id, array_map('intval', array_column($sites_appro, 'id')), true);
+// Trace d'un approvisionnement ou d'un ajustement (Historique des entrées de
+// stock, pages/historique_entrees.php) ; sans la table (migration
+// sql/migration_historique_entrees.sql pas encore jouée), rien n'est écrit.
+$riv_mvt = function (int $site_id, string $type, string $mvt, int $qte, int $solde, string $notes) use ($user): void {
+    static $table = null;
+    $table ??= (bool)db_fetch_value("SELECT to_regclass('public.mouvements_rivets') IS NOT NULL");
+    if (!$table) return;
+    db_query("INSERT INTO mouvements_rivets (site_id, type_rivet, type_mouvement, quantite, solde_apres, notes, created_by)
+              VALUES (?,?,?,?,?,?,?)", [$site_id, $type, $mvt, $qte, $solde, $notes !== '' ? $notes : null, $user['id']]);
+};
 
 // ── IMPORT EN MASSE (Excel/CSV) — remplace le stock (photo exacte), pas
 // une addition. Form classique (pas AJAX), même principe que
@@ -149,6 +159,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
             [$site_id,$type,$qte]);
         audit_log($user['id'],'CREATE','operations',$site_id,"Approvisionnement $qte rivets {$types_ok[$type]} → {$site['nom']} ($notes)");
         $nouveau = (int)db_fetch_value("SELECT quantite FROM op_stock_rivets WHERE site_id=? AND type_rivet=?",[$site_id,$type]);
+        $riv_mvt($site_id, $type, 'entree', $qte, $nouveau, $notes);
         json_response(true,"$qte rivets {$types_ok[$type]} ajoutés. Stock {$types_ok[$type]} : $nouveau.");
     }
 
@@ -166,6 +177,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
                   ON DUPLICATE KEY UPDATE quantite=VALUES(quantite), updated_at=CURRENT_TIMESTAMP",
             [$site_id,$type,$new_qte]);
         audit_log($user['id'],'UPDATE','operations',$site_id,"Ajustement rivets {$types_ok[$type]} site:$site_id : $old → $new_qte ($motif)");
+        if ($new_qte !== $old) $riv_mvt($site_id, $type, 'ajustement', $new_qte - $old, $new_qte, $motif);
         json_response(true,'Stock ajusté.');
     }
 

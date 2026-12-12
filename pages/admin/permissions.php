@@ -83,6 +83,7 @@ $modules = [
     'affectations'       => ['<i class="ph ph-link" aria-hidden="true"></i>', 'Transfert équipement', 'INFORMATIQUE'],
     'bobines'            => ['<i class="ph ph-film-strip" aria-hidden="true"></i>', 'Bobines', 'STOCK'],
     'commandes'          => ['<i class="ph ph-storefront" aria-hidden="true"></i>', 'Commandes', 'STOCK'],
+    'historique_entrees' => ['<i class="ph ph-download-simple" aria-hidden="true"></i>', 'Historique des entrées de stock (Lire)', 'STOCK'],
     'commandes_bobines'  => ['<i class="ph ph-shopping-cart" aria-hidden="true"></i>', 'Commande bobines', 'BOBINES'],
     'consommables'       => ['<i class="ph ph-flask" aria-hidden="true"></i>', 'Consommables', 'STOCK'],
     'delegations'        => ['<i class="ph ph-handshake" aria-hidden="true"></i>', 'Délégations', 'ADMINISTRATION'],
