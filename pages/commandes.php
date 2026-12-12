@@ -3697,7 +3697,6 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
             <option value="rivet">🔩 Rivets</option>
             <option value="equipement_informatique">🖥️ Équipement Informatique</option>
             <option value="equipement_operationnel">🦺 Équipement Opérationnel</option>
-            <option value="autre">📝 Autre (libre)</option>
           </select>
         </div>
         <div id="grpArticle">
