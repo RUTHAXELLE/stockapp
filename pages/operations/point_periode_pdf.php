@@ -212,45 +212,104 @@ $sous_eng = ((int)($prec['n'] ?? 0) > 0)
     ? $prec_lib . ' : ' . (int)$prec['eng'] . ' (' . ($eng_total - (int)$prec['eng'] > 0 ? '+' : '') . ($eng_total - (int)$prec['eng']) . ')'
     : $prec_lib . ' : aucun point';
 
-// ── Films par bobine sur la période
+// ── Colonnes d'utilisation : un jour (semaine) ou une semaine ISO (mois)
+$cols = [];       // clé => libellé court
+$col_debut = [];  // clé => premier jour de la colonne dans la période
+if ($periode === 'mois') {
+    for ($t = strtotime($du); $t <= strtotime($au); $t = strtotime('+1 day', $t)) {
+        $k = date('o-\WW', $t);
+        $cols[$k] ??= 'S' . (int)date('W', $t);
+        $col_debut[$k] ??= date('Y-m-d', $t);
+    }
+} else {
+    $abr = ['Di', 'Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa'];
+    for ($t = strtotime($du); $t <= strtotime($au); $t = strtotime('+1 day', $t))
+        $cols[date('Y-m-d', $t)] = $abr[(int)date('w', $t)] . ' ' . date('d', $t);
+    $col_debut = array_combine(array_keys($cols), array_keys($cols));
+}
+$col_de = fn(string $date) => $periode === 'mois' ? date('o-\WW', strtotime($date)) : $date;
+// Colonne pas encore commencée (jour ou semaine à venir) : laissée vide.
+$col_future = fn(string $k) => $col_debut[$k] > $auj;
+
+// ── Films : tout le stock de bobines du site au départ de la période
+//    (bobines actives entrées avant la fin de la période, bobines épuisées
+//    ou retirées depuis le premier jour, bobines utilisées par les points),
+//    l'utilisation de chaque jour (ou semaine) et le reste.
+$nc_films = db_colonne_existe('op_films_utilises', 'non_conformes');
 $films = db_fetch_all(
     "SELECT b.id, b.numero, b.type_code, b.films_restants AS actuels,
-            SUM(fu.films_utilises) AS util, SUM(fu.films_endommages) AS endo,
-            " . (db_colonne_existe('op_films_utilises', 'non_conformes') ? "SUM(COALESCE(fu.non_conformes,0))" : "0") . " AS nc,
             (SELECT COALESCE(SUM(f2.films_utilises + f2.films_endommages),0)
                FROM op_films_utilises f2 JOIN op_points_journaliers p2 ON p2.id = f2.point_id
               WHERE f2.bobine_id = b.id AND p2.date_point >= ? AND $deduit_sql) AS retires_depuis
-       FROM op_films_utilises fu JOIN op_bobines b ON b.id = fu.bobine_id
-      WHERE fu.point_id IN ($in_ids)
-      GROUP BY b.id, b.numero, b.type_code, b.films_restants
+       FROM op_bobines b
+      WHERE b.id IN (SELECT fu.bobine_id FROM op_films_utilises fu WHERE fu.point_id IN ($in_ids))
+         OR (b.site_id = ? AND b.statut IN ('en_cours','en_stock')
+             AND COALESCE(b.date_creation, CAST(b.created_at AS DATE)) <= ?)
+         OR (b.site_id = ? AND b.id IN (SELECT f3.bobine_id FROM op_films_utilises f3
+                                          JOIN op_points_journaliers p3 ON p3.id = f3.point_id
+                                         WHERE p3.site_id = ? AND p3.date_point >= ? AND " . str_replace('p2.', 'p3.', $deduit_sql) . "))
       ORDER BY b.numero",
-    [$du]);
-foreach ($films as &$f) {
+    [$du, $site_id, $au, $site_id, $site_id, $du]);
+$util_films = [];   // bobine_id => [col => utilisés], 'endo', 'nc'
+foreach (db_fetch_all(
+    "SELECT fu.bobine_id, p.date_point, SUM(fu.films_utilises) AS util, SUM(fu.films_endommages) AS endo,
+            " . ($nc_films ? "SUM(COALESCE(fu.non_conformes,0))" : "0") . " AS nc
+       FROM op_films_utilises fu JOIN op_points_journaliers p ON p.id = fu.point_id
+      WHERE fu.point_id IN ($in_ids)
+      GROUP BY fu.bobine_id, p.date_point") as $u) {
+    $r = &$util_films[(int)$u['bobine_id']];
+    $c = $col_de($u['date_point']);
+    $r['cols'][$c] = ($r['cols'][$c] ?? 0) + (int)$u['util'];
+    $r['endo'] = ($r['endo'] ?? 0) + (int)$u['endo'];
+    $r['nc']   = ($r['nc'] ?? 0) + (int)$u['nc'];
+    unset($r);
+}
+foreach ($films as $i => &$f) {
+    $u = $util_films[(int)$f['id']] ?? [];
+    $f['cols']   = $u['cols'] ?? [];
+    $f['util']   = array_sum($f['cols']);
+    $f['endo']   = (int)($u['endo'] ?? 0);
+    $f['nc']     = (int)($u['nc'] ?? 0);
     $f['depart'] = (int)$f['actuels'] + (int)$f['retires_depuis'];
-    $f['fin']    = max(0, $f['depart'] - (int)$f['util'] - (int)$f['endo']);
+    $f['fin']    = max(0, $f['depart'] - $f['util'] - $f['endo']);
+    if ($f['depart'] <= 0 && !$u) unset($films[$i]);   // déjà vide au départ
 }
 unset($f);
+$films = array_values($films);
 
-// ── PMMA par type (stock du site ; les non conformes sortent du stock)
+// ── PMMA : tous les types du site (stock_pmma_site) et ceux utilisés ;
+//    les non conformes sortent du stock.
 $nc_pmma = db_colonne_existe('op_pmma_utilises', 'non_conformes');
-$pmma = db_fetch_all(
-    "SELECT pu.type_pmma, COALESCE(MAX(sp.quantite),0) AS actuels,
-            SUM(pu.utilises) AS util, SUM(pu.endommages) AS endo,
-            " . ($nc_pmma ? "SUM(COALESCE(pu.non_conformes,0))" : "0") . " AS nc,
-            (SELECT COALESCE(SUM(u2.utilises + u2.endommages" . ($nc_pmma ? " + COALESCE(u2.non_conformes,0)" : "") . "),0)
-               FROM op_pmma_utilises u2 JOIN op_points_journaliers p2 ON p2.id = u2.point_id
-              WHERE u2.type_pmma = pu.type_pmma AND p2.site_id = ? AND p2.date_point >= ? AND $deduit_sql) AS retires_depuis
-       FROM op_pmma_utilises pu
-       LEFT JOIN stock_pmma_site sp ON sp.site_id = ? AND sp.type_pmma = pu.type_pmma
+$pmma_util = [];
+foreach (db_fetch_all(
+    "SELECT pu.type_pmma, p.date_point, SUM(pu.utilises) AS util, SUM(pu.endommages) AS endo,
+            " . ($nc_pmma ? "SUM(COALESCE(pu.non_conformes,0))" : "0") . " AS nc
+       FROM op_pmma_utilises pu JOIN op_points_journaliers p ON p.id = pu.point_id
       WHERE pu.point_id IN ($in_ids)
-      GROUP BY pu.type_pmma
-      ORDER BY pu.type_pmma",
-    [$site_id, $du, $site_id]);
-foreach ($pmma as &$m) {
-    $m['depart'] = (int)$m['actuels'] + (int)$m['retires_depuis'];
-    $m['fin']    = max(0, $m['depart'] - (int)$m['util'] - (int)$m['endo'] - (int)$m['nc']);
+      GROUP BY pu.type_pmma, p.date_point") as $u) {
+    $r = &$pmma_util[$u['type_pmma']];
+    $c = $col_de($u['date_point']);
+    $r['cols'][$c] = ($r['cols'][$c] ?? 0) + (int)$u['util'];
+    $r['endo'] = ($r['endo'] ?? 0) + (int)$u['endo'];
+    $r['nc']   = ($r['nc'] ?? 0) + (int)$u['nc'];
+    unset($r);
 }
-unset($m);
+$types_pmma = array_column(db_fetch_all("SELECT type_pmma, quantite FROM stock_pmma_site WHERE site_id = ?", [$site_id]), 'quantite', 'type_pmma');
+foreach (array_keys($pmma_util) as $t) $types_pmma[$t] ??= 0;
+$pmma = [];
+foreach ($types_pmma as $t => $qte) {
+    $ret = (int)db_fetch_value(
+        "SELECT COALESCE(SUM(u2.utilises + u2.endommages" . ($nc_pmma ? " + COALESCE(u2.non_conformes,0)" : "") . "),0)
+           FROM op_pmma_utilises u2 JOIN op_points_journaliers p2 ON p2.id = u2.point_id
+          WHERE u2.type_pmma = ? AND p2.site_id = ? AND p2.date_point >= ? AND $deduit_sql", [$t, $site_id, $du]);
+    $u = $pmma_util[$t] ?? [];
+    $m = ['type_pmma' => $t, 'cols' => $u['cols'] ?? [], 'endo' => (int)($u['endo'] ?? 0), 'nc' => (int)($u['nc'] ?? 0),
+          'depart' => (int)$qte + $ret];
+    $m['util'] = array_sum($m['cols']);
+    $m['fin']  = max(0, $m['depart'] - $m['util'] - $m['endo'] - $m['nc']);
+    if ($m['depart'] > 0 || $u) $pmma[] = $m;
+}
+usort($pmma, fn($x, $y) => strnatcasecmp($x['type_pmma'], $y['type_pmma']));
 
 // ── Incidents déclarés (endommagements), datés
 $endo_objet_ok = db_colonne_existe('op_endommagements', 'objet');
@@ -351,6 +410,11 @@ ob_start();
   .lignes div { margin-top: 2px; }
   .l-inc { color: #b42318; font-weight: bold; } .l-np { color: #7a4d00; font-weight: bold; } .l-obs, .l-riv { color: #0b2a5b; font-weight: bold; }
   .date { color: #4a5d80; }
+  table.stk td, table.stk th { padding: 1px 4px; font-size: 9.5px; }
+  table.stk th.c, table.stk td.c { width: 30px; }
+  table.stk td.b { font-weight: bold; }
+  table.stk tr.inactif td { color: #66748f; }
+  .aide { font-size: 9.5px; color: #66748f; margin: 0 0 2px 0; }
 </style>
 </head>
 <body>
@@ -445,34 +509,48 @@ ob_start();
 <?php if ($au > $auj): ?><div class="muet" style="margin-top:2px">Jours à venir non affichés.</div><?php endif; ?>
 <?php endif; ?>
 
+<?php
+// Tableau de stock : départ, utilisation par colonne (jour ou semaine), endommagés,
+// non conformes, reste. $lignes : [libellé, sous-libellé, ligne].
+$pp_tableau_stock = function (string $titre_col, array $lignes, string $lib_total) use ($cols, $col_future, $periode): string {
+    $o = '<table class="stk"><tr><th>' . h($titre_col) . '</th><th class="r">Départ</th>';
+    foreach ($cols as $lib) $o .= '<th class="r c">' . str_replace(' ', '<br>', h($lib)) . '</th>';
+    $o .= '<th class="r">Utilisés</th><th class="r">Endom.</th><th class="r">Non conf.</th><th class="r">Reste</th></tr>';
+    $tot = ['depart' => 0, 'util' => 0, 'endo' => 0, 'nc' => 0, 'fin' => 0, 'cols' => []];
+    foreach ($lignes as [$lib, $sous, $l]) {
+        $o .= '<tr' . ($l['util'] + $l['endo'] + $l['nc'] === 0 ? ' class="inactif"' : '') . '><td>' . h($lib)
+            . ($sous !== '' ? ' <span class="muet">' . h($sous) . '</span>' : '') . '</td><td class="r">' . $l['depart'] . '</td>';
+        foreach ($cols as $k => $_) {
+            $v = (int)($l['cols'][$k] ?? 0);
+            $tot['cols'][$k] = ($tot['cols'][$k] ?? 0) + $v;
+            $o .= '<td class="r c">' . ($col_future($k) ? '' : ($v ? $v : '<span class="muet">-</span>')) . '</td>';
+        }
+        $o .= '<td class="r b">' . ($l['util'] ?: '<span class="muet">0</span>') . '</td>'
+            . '<td class="r' . ($l['endo'] ? ' ecart' : ' muet') . '">' . ($l['endo'] ?: '-') . '</td>'
+            . '<td class="r' . ($l['nc'] ? ' ecart' : ' muet') . '">' . ($l['nc'] ?: '-') . '</td>'
+            . '<td class="r b">' . $l['fin'] . '</td></tr>';
+        foreach (['depart', 'util', 'endo', 'nc', 'fin'] as $c) $tot[$c] += $l[$c];
+    }
+    if (count($lignes) > 1) {
+        $o .= '<tr class="tot"><td>' . h($lib_total) . '</td><td class="r">' . $tot['depart'] . '</td>';
+        foreach ($cols as $k => $_) $o .= '<td class="r c">' . ($col_future($k) ? '' : ($tot['cols'][$k] ?? 0 ?: '-')) . '</td>';
+        $o .= '<td class="r">' . $tot['util'] . '</td><td class="r">' . ($tot['endo'] ?: '-') . '</td><td class="r">' . ($tot['nc'] ?: '-')
+            . '</td><td class="r">' . $tot['fin'] . '</td></tr>';
+    }
+    return $o . '</table>';
+};
+$lib_cols = $periode === 'mois' ? 'par semaine' : 'par jour';
+?>
 <?php if ($films): ?>
-<table class="rub"><tr><td class="num"><?= ++$rub_n ?></td><td>Consommation de films, par bobine</td></tr></table>
-<table>
-  <tr><th>Bobine</th><th>Code</th><th class="r">Stock départ</th><th class="r">Films utilisés</th><th class="r">Endommagés</th><th class="r">Non conformes</th><th class="r">Stock restant</th></tr>
-  <?php foreach ($films as $f): $e = (int)$f['endo']; $nc = (int)$f['nc']; ?>
-  <tr><td><?= h($f['numero']) ?></td><td class="muet"><?= h($f['type_code']) ?></td><td class="r"><?= $f['depart'] ?></td><td class="r"><?= (int)$f['util'] ?></td>
-      <td class="r<?= $e ? ' ecart' : ' muet' ?>"><?= $e ?: '-' ?></td><td class="r<?= $nc ? ' ecart' : ' muet' ?>"><?= $nc ?: '-' ?></td><td class="r"><?= $f['fin'] ?></td></tr>
-  <?php endforeach; ?>
-  <?php if (count($films) > 1): ?>
-  <tr class="tot"><td colspan="2">Total films</td><td class="r"><?= array_sum(array_column($films, 'depart')) ?></td><td class="r"><?= array_sum(array_column($films, 'util')) ?></td>
-      <td class="r"><?= array_sum(array_column($films, 'endo')) ?: '-' ?></td><td class="r"><?= array_sum(array_column($films, 'nc')) ?: '-' ?></td><td class="r"><?= array_sum(array_column($films, 'fin')) ?></td></tr>
-  <?php endif; ?>
-</table>
+<table class="rub"><tr><td class="num"><?= ++$rub_n ?></td><td>Stock de films, par bobine</td></tr></table>
+<div class="aide">Stock du site au départ de la période, films utilisés <?= $lib_cols ?>, reste en fin de période.</div>
+<?= $pp_tableau_stock('Bobine', array_map(fn($f) => [$f['numero'], (string)$f['type_code'], $f], $films), 'Total films') ?>
 <?php endif; ?>
 
 <?php if ($pmma): ?>
-<table class="rub"><tr><td class="num"><?= ++$rub_n ?></td><td>Consommation de PMMA</td></tr></table>
-<table>
-  <tr><th>Type</th><th class="r">Stock départ</th><th class="r">Utilisés</th><th class="r">Endommagés</th><th class="r">Non conformes</th><th class="r">Stock restant</th></tr>
-  <?php foreach ($pmma as $m): $e = (int)$m['endo']; $nc = (int)$m['nc']; ?>
-  <tr><td><?= h($m['type_pmma']) ?></td><td class="r"><?= $m['depart'] ?></td><td class="r"><?= (int)$m['util'] ?></td>
-      <td class="r<?= $e ? ' ecart' : ' muet' ?>"><?= $e ?: '-' ?></td><td class="r<?= $nc ? ' ecart' : ' muet' ?>"><?= $nc ?: '-' ?></td><td class="r"><?= $m['fin'] ?></td></tr>
-  <?php endforeach; ?>
-  <?php if (count($pmma) > 1): ?>
-  <tr class="tot"><td>Total PMMA</td><td class="r"><?= array_sum(array_column($pmma, 'depart')) ?></td><td class="r"><?= array_sum(array_column($pmma, 'util')) ?></td>
-      <td class="r"><?= array_sum(array_column($pmma, 'endo')) ?: '-' ?></td><td class="r"><?= array_sum(array_column($pmma, 'nc')) ?: '-' ?></td><td class="r"><?= array_sum(array_column($pmma, 'fin')) ?></td></tr>
-  <?php endif; ?>
-</table>
+<table class="rub"><tr><td class="num"><?= ++$rub_n ?></td><td>Stock de PMMA, par type</td></tr></table>
+<div class="aide">Les non conformes sortent du stock.</div>
+<?= $pp_tableau_stock('Type', array_map(fn($m) => [$m['type_pmma'], '', $m], $pmma), 'Total PMMA') ?>
 <?php endif; ?>
 
 <?php
