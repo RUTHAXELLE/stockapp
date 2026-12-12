@@ -109,6 +109,10 @@ $modules = [
     // Point journalier, Demande d'intervention, Suivi des observations,
     // Point EMUCI, Import EMUCI.
     'operations'         => ['<i class="ph ph-truck" aria-hidden="true"></i>', 'Points journaliers', 'OPERATIONS'],
+    // Bouton « Rapport du site (PDF) » : coordinateur de site uniquement, son
+    // site (pj_peut_rapport_site()) ; cocher « Lire » pour un autre rôle n'a
+    // pas d'effet.
+    'point_rapport_site' => ['<i class="ph ph-file-pdf" aria-hidden="true"></i>', 'Rapport hebdo / mensuel du site (coordinateur, Lire)', 'OPERATIONS'],
     'observations'       => ['<i class="ph ph-chat-dots" aria-hidden="true"></i>', 'Suivi des observations', 'OPERATIONS'],
     'point_emuci'        => ['<i class="ph ph-magnifying-glass" aria-hidden="true"></i>', 'Point EMUCI', 'OPERATIONS'],
     'import_emuci'       => ['<i class="ph ph-download-simple" aria-hidden="true"></i>', 'Import EMUCI', 'OPERATIONS'],

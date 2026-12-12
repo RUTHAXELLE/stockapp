@@ -1923,6 +1923,9 @@ include __DIR__ . '/../../templates/header.php';
   <?php if(can('operations', 'can_export')): ?>
   <button class="btn btn-secondary" onclick="document.getElementById('mExportPj').classList.add('open')"><i class="ph ph-microsoft-excel-logo" aria-hidden="true"></i> Exporter</button>
   <?php endif; ?>
+  <?php $pj_rapport_site = pj_peut_rapport_site(current_user()); if($pj_rapport_site): ?>
+  <button class="btn btn-secondary" onclick="document.getElementById('mRapportSite').classList.add('open')"><i class="ph ph-file-pdf" aria-hidden="true"></i> Rapport du site (PDF)</button>
+  <?php endif; ?>
   <?php if(in_array($role_slug_pj, ['coordinateur_site','admin','superadmin'])): ?>
   <?php if($pt_a_corriger): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Faites d'abord corriger et valider le point signalé"><i class="ph ph-lock" aria-hidden="true"></i> Point à corriger</button>
@@ -2409,17 +2412,10 @@ foreach($points as $p):
           <input type="date" name="au" value="<?= h($pj_exp_au) ?>" class="form-control" style="<?= $pje_champ ?>">
         </label>
       </div>
-      <div data-pje="semaine mois" style="margin-bottom:12px">
-        <div style="font-size:12px;font-weight:600;margin-bottom:5px">Format</div>
-        <div class="pje-periodes" role="radiogroup" aria-label="Format du fichier" style="margin-bottom:0">
-          <label><input type="radio" name="format" value="xlsx" onchange="pjeChoix()" checked><span>Excel</span></label>
-          <label><input type="radio" name="format" value="pdf" onchange="pjeChoix()"><span>PDF, un site</span></label>
-        </div>
-      </div>
       <p id="pjeContenu" style="font-size:12px;color:#475569;margin:0 0 12px"></p>
       <?php if($role_slug_pj !== 'coordinateur_site'): ?>
       <label style="font-size:12px;font-weight:600;display:block;margin-bottom:12px">Site
-        <select name="site" onchange="pjeChoix()" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white">
+        <select name="site" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white">
           <option value="0">Tous les sites</option>
           <?php foreach($sites_list as $s): ?>
           <option value="<?= $s['id'] ?>" <?= $f_site===(int)$s['id']?'selected':'' ?>><?= h($s['nom']) ?></option>
@@ -2427,7 +2423,7 @@ foreach($points as $p):
         </select>
       </label>
       <?php endif; ?>
-      <label id="pjeSansPoint" style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:6px">
+      <label style="font-size:13px;display:flex;gap:8px;align-items:center;margin-bottom:6px">
         <input type="checkbox" name="sans_point" value="1" checked> Lister aussi les sites sans point
       </label>
       <label style="font-size:13px;display:flex;gap:8px;align-items:center">
@@ -2436,7 +2432,7 @@ foreach($points as $p):
     </div>
     <div class="mfoot">
       <button class="btn btn-secondary" type="button" onclick="document.getElementById('mExportPj').classList.remove('open')">Annuler</button>
-      <button class="btn btn-primary" type="submit" id="pjeTelecharger"><i class="ph ph-download-simple" aria-hidden="true"></i> <span>Télécharger l'Excel</span></button>
+      <button class="btn btn-primary" type="submit"><i class="ph ph-download-simple" aria-hidden="true"></i> Télécharger l'Excel</button>
     </div>
     </form>
   </div>
@@ -2472,22 +2468,7 @@ function pjeChoix(){
     const o = {weekday:'short', day:'2-digit', month:'2-digit'};
     sem.textContent = 'Du ' + lun.toLocaleDateString('fr-FR', o) + ' au ' + dim.toLocaleDateString('fr-FR', o);
   }
-  // PDF : semaine ou mois, un seul site (celui du coordinateur, ou choisi).
-  const fmtR = f.querySelector('input[name=format]:checked');
-  const pdf  = (per === 'semaine' || per === 'mois') && fmtR && fmtR.value === 'pdf';
-  try { if (fmtR && !fmtR.disabled) localStorage.setItem('pjExportFormat', fmtR.value); } catch(e) {}
-  const selSite = f.querySelector('select[name=site]');
-  const sansSite = pdf && selSite && selSite.value === '0';
-  document.getElementById('pjeSansPoint').style.display = pdf ? 'none' : 'flex';
-  const btn = document.getElementById('pjeTelecharger');
-  btn.disabled = sansSite;
-  btn.querySelector('span').textContent = pdf ? 'Télécharger le PDF' : "Télécharger l'Excel";
-  document.getElementById('pjeContenu').textContent = sansSite
-    ? 'Le PDF porte sur un seul site : choisissez-le ci-dessous.'
-    : pdf ? {
-      semaine: 'PDF : chiffres clés de la semaine, production, jour par jour, films par bobine, PMMA, incidents et observations.',
-      mois:    'PDF : chiffres clés du mois, production, semaine par semaine, films par bobine, PMMA, incidents et observations.'
-    }[per] : {
+  document.getElementById('pjeContenu').textContent = {
     jour:    'Fichier : le point du jour.',
     semaine: 'Fichier : synthèse de la semaine, puis le détail par jour.',
     mois:    'Fichier : synthèse du mois, puis le détail par semaine et par jour.',
@@ -2500,12 +2481,92 @@ function pjeChoix(){
   try { per = localStorage.getItem('pjExportPeriode') || 'jour'; } catch(e) {}
   const r = document.querySelector('#mExportPj input[name=periode][value="' + per + '"]');
   if (r) r.checked = true;
-  let fmt = 'xlsx';
-  try { fmt = localStorage.getItem('pjExportFormat') || 'xlsx'; } catch(e) {}
-  const rf = document.querySelector('#mExportPj input[name=format][value="' + fmt + '"]');
-  if (rf) rf.checked = true;
   pjeChoix();
 })();
+</script>
+<?php endif; ?>
+
+<?php if(!empty($pj_rapport_site)):
+    $prs_an_min = (int)substr((string)(db_fetch_value("SELECT MIN(date_point) FROM op_points_journaliers WHERE site_id=?", [(int)current_user()['site_id']]) ?: date('Y-m-d')), 0, 4);
+    $prs_champ  = 'width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;background:white'; ?>
+<!-- Rapport hebdomadaire / mensuel du site (PDF) : coordinateur de site, son
+     site uniquement — le site vient du compte (point_periode_pdf.php). -->
+<div class="modal-overlay" id="mRapportSite">
+  <div class="modal" style="width:420px">
+    <div class="mhdr">
+      <h3><i class="ph ph-file-pdf" aria-hidden="true"></i> Rapport du site</h3>
+      <button class="mclose" type="button" aria-label="Fermer" onclick="document.getElementById('mRapportSite').classList.remove('open')"><i class="ph ph-x" aria-hidden="true"></i></button>
+    </div>
+    <form method="GET" action="<?= rtrim(APP_URL,'/') ?>/pages/operations/point_periode_pdf.php" onsubmit="setTimeout(()=>document.getElementById('mRapportSite').classList.remove('open'),300)">
+    <div class="mbody">
+      <p style="font-size:13px;color:var(--muted);margin:0 0 14px">
+        PDF des points 18h de <b style="color:var(--navy)"><?= h((string)db_fetch_value("SELECT nom FROM sites WHERE id=?", [(int)current_user()['site_id']])) ?></b> :
+        chiffres clés, production, détail, films par bobine, PMMA, incidents et observations.
+      </p>
+      <div class="pje-periodes" role="radiogroup" aria-label="Période du rapport">
+        <label><input type="radio" name="periode" value="semaine" onchange="prsChoix()" checked><span>Semaine</span></label>
+        <label><input type="radio" name="periode" value="mois" onchange="prsChoix()"><span>Mois</span></label>
+      </div>
+      <div data-prs="semaine" style="margin-bottom:12px">
+        <label style="font-size:12px;font-weight:600;display:block">Semaine contenant le
+          <input type="date" name="jour" id="prsJour" value="<?= date('Y-m-d') ?>" max="<?= date('Y-m-d') ?>" oninput="prsChoix()" class="form-control" style="<?= $prs_champ ?>">
+        </label>
+        <div id="prsSemaine" style="font-size:12px;color:#475569;margin-top:5px"></div>
+      </div>
+      <div data-prs="mois" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
+        <label style="font-size:12px;font-weight:600">Mois
+          <select name="mois" class="form-control" style="<?= $prs_champ ?>">
+            <?php foreach (['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'] as $i => $m): ?><option value="<?= $i + 1 ?>" <?= $i + 1 === (int)date('n') ? 'selected' : '' ?>><?= ucfirst($m) ?></option><?php endforeach; ?>
+          </select>
+        </label>
+        <label style="font-size:12px;font-weight:600">Année
+          <select name="annee" class="form-control" style="<?= $prs_champ ?>">
+            <?php for ($a = (int)date('Y'); $a >= min($prs_an_min, (int)date('Y')); $a--): ?><option value="<?= $a ?>"><?= $a ?></option><?php endfor; ?>
+          </select>
+        </label>
+      </div>
+      <label style="font-size:13px;display:flex;gap:8px;align-items:center">
+        <input type="checkbox" name="soumis" value="1"> Compter aussi les points pas encore validés
+      </label>
+    </div>
+    <div class="mfoot">
+      <button class="btn btn-secondary" type="button" onclick="document.getElementById('mRapportSite').classList.remove('open')">Annuler</button>
+      <button class="btn btn-primary" type="submit"><i class="ph ph-download-simple" aria-hidden="true"></i> Télécharger le PDF</button>
+    </div>
+    </form>
+  </div>
+</div>
+<?php if(!can('operations', 'can_export')): // styles des boutons de période, sinon fournis par la fenêtre d'export ?>
+<style>
+.pje-periodes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.pje-periodes label{cursor:pointer}
+.pje-periodes input{position:absolute;opacity:0;pointer-events:none}
+.pje-periodes span{display:inline-block;padding:6px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:12.5px;font-weight:600;color:#334155;background:white}
+.pje-periodes input:checked + span{background:var(--navy);border-color:var(--navy);color:white}
+.pje-periodes input:focus-visible + span{outline:2px solid var(--blue);outline-offset:2px}
+</style>
+<?php endif; ?>
+<script>
+// Rapport du site : la période choisie affiche son sélecteur (champs cachés non envoyés).
+function prsChoix(){
+  const f = document.querySelector('#mRapportSite form');
+  const per = f.querySelector('input[name=periode]:checked').value;
+  f.querySelectorAll('[data-prs]').forEach(el => {
+    const vis = el.dataset.prs === per;
+    el.style.display = vis ? '' : 'none';
+    el.querySelectorAll('input,select').forEach(c => c.disabled = !vis);
+  });
+  const sem = document.getElementById('prsSemaine'), j = document.getElementById('prsJour').value;
+  sem.textContent = '';
+  if (per === 'semaine' && j) {
+    const d = new Date(j + 'T12:00:00'), lun = new Date(d);
+    lun.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const dim = new Date(lun); dim.setDate(lun.getDate() + 6);
+    const o = {weekday:'short', day:'2-digit', month:'2-digit'};
+    sem.textContent = 'Du ' + lun.toLocaleDateString('fr-FR', o) + ' au ' + dim.toLocaleDateString('fr-FR', o);
+  }
+}
+prsChoix();
 </script>
 <?php endif; ?>
 

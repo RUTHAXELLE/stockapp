@@ -1,12 +1,18 @@
 <?php
 // ============================================================
-//  pages/operations/point_periode_pdf.php — Point hebdomadaire / mensuel
-//  d'un site en PDF, sur le modèle du PDF d'un point (point_pdf.php).
+//  pages/operations/point_periode_pdf.php — Rapport hebdomadaire ou
+//  mensuel du site en PDF, sur le modèle du PDF d'un point (point_pdf.php).
 // ============================================================
-//  Inclus par point_journalier_export.php (format=pdf, période semaine ou
-//  mois), qui a déjà contrôlé le droit d'export et calculé : $du, $au,
-//  $periode, $periode_titre, $site_id (forcé pour un coordinateur),
-//  $statuts / $avec_soumis. Ne s'ouvre pas seul.
+//  Bouton « Rapport du site (PDF) » de la page Point journalier, réservé
+//  au coordinateur de site, pour SON site uniquement (pj_peut_rapport_site(),
+//  includes/session.php) : rôle coordinateur_site, site affecté et droit
+//  « Rapport hebdo / mensuel du site » (module point_rapport_site) dans
+//  Administration → Permissions — cf. sql/migration_permission_rapport_site.sql.
+//  Le site vient toujours du compte, jamais de l'adresse.
+//
+//  Paramètres : periode=semaine&jour=AAAA-MM-JJ (semaine ISO du lundi au
+//  dimanche contenant ce jour) ou periode=mois&mois=M&annee=AAAA ;
+//  soumis=1 pour compter aussi les points pas encore validés.
 //
 //  Contenu : chiffres clés de la période (comparés à la période
 //  précédente), production par type de véhicule, détail par jour
@@ -24,8 +30,35 @@
 use Dompdf\Dompdf;
 use Dompdf\Options;
 
-if (!isset($du, $au, $periode, $site_id, $statuts)) { http_response_code(404); exit; }
-if (!$site_id) { http_response_code(400); exit('Choisissez un site pour le PDF.'); }
+require_once __DIR__ . '/../../includes/db.php';
+require_once __DIR__ . '/../../includes/session.php';
+require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/audit.php';
+require_once __DIR__ . '/../../vendor/autoload.php';
+
+require_auth();
+$user = current_user();
+if (!pj_peut_rapport_site($user)) { http_response_code(403); exit('Accès refusé : rapport réservé au coordinateur de site, pour son site.'); }
+$site_id = (int)$user['site_id'];
+
+// ── Période
+$periode = ($_GET['periode'] ?? '') === 'mois' ? 'mois' : 'semaine';
+if ($periode === 'mois') {
+    $annee = (int)($_GET['annee'] ?? date('Y'));
+    if ($annee < 2000 || $annee > 2100) $annee = (int)date('Y');
+    $mois = max(1, min(12, (int)($_GET['mois'] ?? date('n'))));
+    $du = sprintf('%04d-%02d-01', $annee, $mois);
+    $au = date('Y-m-t', strtotime($du));
+} else {
+    $jour = (string)($_GET['jour'] ?? date('Y-m-d'));
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $jour) || !strtotime($jour)) $jour = date('Y-m-d');
+    $lundi = new DateTime($jour);
+    $lundi->modify('-' . ((int)$lundi->format('N') - 1) . ' days');
+    $du = $lundi->format('Y-m-d');
+    $au = (clone $lundi)->modify('+6 days')->format('Y-m-d');
+}
+if ($du > date('Y-m-d')) { http_response_code(400); exit('Cette période n\'a pas commencé.'); }
+$statuts = !empty($_GET['soumis']) ? ['valide', 'en_attente_validation'] : ['valide'];
 
 $site = db_fetch_one("SELECT id, nom" . (db_colonne_existe('sites', 'operation') ? ", operation" : ", 'primo' AS operation")
                    . " FROM sites WHERE id = ?", [$site_id]);

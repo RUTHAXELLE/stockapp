@@ -340,6 +340,20 @@ function _a_delegation(int $user_id, string $module): bool {
     return $cache[$key];
 }
 
+/**
+ * Rapport hebdomadaire / mensuel du site en PDF (Point journalier) :
+ * réservé au coordinateur de site, pour le site de son compte. Le droit
+ * « Rapport hebdo / mensuel du site » (module point_rapport_site) se règle
+ * dans Administration → Permissions ; il est lu en base sans le passe-droit
+ * admin de can() : un administrateur, qui n'a pas de site, ne l'a pas.
+ */
+function pj_peut_rapport_site(?array $user): bool {
+    return $user
+        && ($user['role_slug'] ?? '') === 'coordinateur_site'
+        && (int)($user['site_id'] ?? 0) > 0
+        && _check_permission_db((int)$user['role_id'], 'point_rapport_site', 'can_read');
+}
+
 function _check_permission_db(int $role_id, string $module, string $droit): bool {
     static $allowed = ['can_read','can_create','can_update','can_delete','can_export'];
     static $cache   = [];
