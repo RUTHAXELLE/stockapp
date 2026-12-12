@@ -732,6 +732,15 @@ include __DIR__ . '/../templates/header.php';
 .flux-badge.reception{background:#e8f5e9;color:#2e7d32}
 .flux-badge.distribution{background:#e3f2fd;color:#1565c0}
 .flux-badge.sortie{background:#fff3e0;color:#b45309}
+/* Liste d'articles avec saisie et recherche (selectRecherche) */
+.srch-wrap{position:relative}
+.srch-liste{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;max-height:300px;overflow-y:auto;margin:0;padding:4px;list-style:none;
+  background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 28px rgba(6,3,58,.14)}
+.srch-liste li{padding:8px 10px;border-radius:7px;cursor:pointer;font-size:13px;line-height:1.35;color:var(--text)}
+.srch-liste li small{display:block;color:var(--muted);font-size:11.5px}
+.srch-liste li.act,.srch-liste li:hover{background:#EEF2FF}
+.srch-liste li.vide{cursor:default;color:var(--muted)}
+.srch-liste li.vide:hover{background:none}
 </style>
 
 <!-- KPIs -->
@@ -1225,6 +1234,72 @@ include __DIR__ . '/../templates/header.php';
 </div>
 
 <script>
+// Remplace un <select> par une zone de saisie : la liste se filtre au fil
+// de la frappe (code ou libellé, sans tenir compte des accents ni de la
+// casse, plusieurs mots possibles). Le <select>, masqué, garde la valeur.
+function selectRecherche(id, placeholder){
+  const sel = document.getElementById(id);
+  if (!sel || sel.dataset.recherche) return;
+  sel.dataset.recherche = '1';
+  const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const opts = [...sel.options].filter(o => o.value).map(o => ({v: o.value, t: o.text.trim().replace(/\s+/g, ' ')}));
+  const wrap = document.createElement('div'); wrap.className = 'srch-wrap';
+  sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel); sel.style.display = 'none';
+  const inp = document.createElement('input');
+  Object.assign(inp, {type: 'text', className: 'form-control', placeholder, autocomplete: 'off', id: id + 'Saisie'});
+  inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list');
+  inp.setAttribute('aria-expanded', 'false'); inp.setAttribute('aria-controls', id + 'Liste');
+  const lab = sel.closest('.form-group')?.querySelector('label');
+  if (lab) lab.setAttribute('for', inp.id);
+  const ul = document.createElement('ul'); ul.className = 'srch-liste'; ul.id = id + 'Liste'; ul.setAttribute('role', 'listbox'); ul.hidden = true;
+  wrap.append(inp, ul);
+  let vis = [], act = -1;
+  const ouvrir = o => { ul.hidden = !o; inp.setAttribute('aria-expanded', o ? 'true' : 'false'); };
+  function rendre(){
+    const mots = norm(inp.value).split(/\s+/).filter(Boolean);
+    vis = opts.filter(o => mots.every(m => norm(o.t).includes(m))).slice(0, 60);
+    act = vis.length ? 0 : -1;
+    ul.replaceChildren();
+    if (!vis.length) {
+      const li = document.createElement('li'); li.className = 'vide'; li.textContent = 'Aucun article trouvé'; ul.append(li);
+    }
+    vis.forEach((o, i) => {
+      const li = document.createElement('li'); li.setAttribute('role', 'option'); li.id = id + 'Opt' + i;
+      li.textContent = o.t;
+      li.addEventListener('mousedown', e => { e.preventDefault(); choisir(o); });
+      ul.append(li);
+    });
+    marquer();
+    ouvrir(true);
+  }
+  function marquer(){
+    [...ul.children].forEach((li, i) => { li.classList.toggle('act', i === act); li.setAttribute('aria-selected', i === act ? 'true' : 'false'); });
+    if (act >= 0) { inp.setAttribute('aria-activedescendant', id + 'Opt' + act); ul.children[act].scrollIntoView({block: 'nearest'}); }
+    else inp.removeAttribute('aria-activedescendant');
+  }
+  function choisir(o){
+    sel.value = o.v; inp.value = o.t; ouvrir(false);
+    sel.dispatchEvent(new Event('change'));
+  }
+  inp.addEventListener('input', () => {
+    if (sel.value) { sel.value = ''; sel.dispatchEvent(new Event('change')); }
+    rendre();
+  });
+  inp.addEventListener('focus', () => { if (!sel.value) rendre(); });
+  inp.addEventListener('click', () => { if (ul.hidden) rendre(); });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (ul.hidden) { rendre(); return; }
+      if (vis.length) { act = (act + (e.key === 'ArrowDown' ? 1 : vis.length - 1)) % vis.length; marquer(); }
+    } else if (e.key === 'Enter') {
+      if (!ul.hidden && act >= 0) { e.preventDefault(); choisir(vis[act]); }
+    } else if (e.key === 'Escape') ouvrir(false);
+  });
+  inp.addEventListener('blur', () => setTimeout(() => ouvrir(false), 120));
+  // Valeur changée par le code (réinitialisation) : la saisie suit.
+  sel._sync = () => { const o = opts.find(x => x.v === sel.value); inp.value = o ? o.t : ''; };
+}
 function showTab(id,btn){
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('#mainTabs .tab-btn').forEach(b=>b.classList.remove('active'));
@@ -1257,6 +1332,7 @@ function filterBySite(siteId){
   if(t) url.searchParams.set('type',t); else url.searchParams.delete('type');
   window.location.href=url.toString();
 }
+document.addEventListener('DOMContentLoaded', () => selectRecherche('recArt', 'Tapez le code ou le nom de l\'article…'));
 function updStockActuel(pfx){
   const sel=document.getElementById(pfx+(pfx==='rec'?'Art':'Art'));
   const o=sel.options[sel.selectedIndex];
@@ -1290,6 +1366,7 @@ function checkDistQte(){
 }
 function resetRec(){
   ['recArt','recFourn','recBon','recNotes'].forEach(i=>document.getElementById(i).value='');
+  document.getElementById('recArt')._sync?.();
   document.getElementById('recQte').value=''; document.getElementById('recPrix').value='';
   document.getElementById('recDate').value='<?= date('Y-m-d') ?>';
   document.getElementById('recAlert').innerHTML=''; document.getElementById('recStockInfo').style.display='none';
