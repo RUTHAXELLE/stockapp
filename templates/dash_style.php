@@ -274,6 +274,27 @@
 .biz-cov-num{font-size:18px;font-weight:900;color:var(--navy,#06033A);font-family:'Montserrat',sans-serif;
   font-variant-numeric:tabular-nums}
 .biz-cov-u{font-size:12px;color:var(--biz-muted);font-weight:700}
+/* Bascule Films / PMMA de la couverture : deux boutons radio masqués
+   (accessibles au clavier), l'un des deux contenus affiché. */
+.cov-card{position:relative}
+.cov-vue-in{position:absolute;top:0;left:0;opacity:0;width:1px;height:1px;pointer-events:none}
+.cov-hd-d{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.cov-tabs{display:inline-flex;background:#f1f5f9;border-radius:10px;padding:3px;gap:2px}
+.cov-tab{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;font-size:12px;font-weight:700;
+  color:#5a6678;cursor:pointer;user-select:none;transition:background .15s,color .15s}
+.cov-tab:hover{color:var(--navy,#06033A)}
+.cov-tab-n{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#fef3c7;color:#b45309;
+  font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+#cov-vue-f:checked ~ .biz-card-hd .cov-tab-f,
+#cov-vue-p:checked ~ .biz-card-hd .cov-tab-p{background:#fff;color:var(--navy,#06033A);box-shadow:0 1px 3px rgba(6,3,58,.12)}
+#cov-vue-f:focus-visible ~ .biz-card-hd .cov-tab-f,
+#cov-vue-p:focus-visible ~ .biz-card-hd .cov-tab-p{outline:2px solid #1B75BC;outline-offset:1px}
+#cov-vue-f:checked ~ .cov-v-p, #cov-vue-f:checked ~ * .cov-v-p,
+#cov-vue-p:checked ~ .cov-v-f, #cov-vue-p:checked ~ * .cov-v-f{display:none}
+[data-theme="dark"] .cov-tabs{background:rgba(255,255,255,.06)}
+[data-theme="dark"] .cov-tab{color:#94a3b8}
+[data-theme="dark"] #cov-vue-f:checked ~ .biz-card-hd .cov-tab-f,
+[data-theme="dark"] #cov-vue-p:checked ~ .biz-card-hd .cov-tab-p{background:rgba(255,255,255,.12);color:#fff}
 
 .biz-risk{display:flex;flex-direction:column;gap:9px}
 .biz-risk-r{display:flex;align-items:center;gap:11px;background:#f8fafc;border-radius:12px;padding:12px 14px}

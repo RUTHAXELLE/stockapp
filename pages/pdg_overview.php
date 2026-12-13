@@ -602,21 +602,75 @@ $couv_raw = db_fetch_all(
     [$periode_val]
 );
 } catch (Throwable $e) {}
-$couverture = [];
-foreach ($couv_raw as $r) {
-    $j  = (int)$r['jours'];
-    $cj = $j > 0 ? (float)$r['films'] / $j : 0.0;
-    $couverture[] = [
-        'site_id'  => (int)$r['id'],
-        'nom'      => $r['nom'],
-        'restants' => (int)$r['restants'],
-        'conso_j'  => $cj,
-        'jours'    => $cj > 0 ? (int)floor((int)$r['restants'] / $cj) : null,
-    ];
+// Jours d'autonomie = stock restant ÷ consommation moyenne par jour de point.
+// Même lecture pour les films et pour les PMMA ; du plus court au plus long,
+// les sites sans consommation sur la période en dernier.
+function pdg_couverture(array $raw): array {
+    $out = [];
+    foreach ($raw as $r) {
+        $j  = (int)$r['jours'];
+        $cj = $j > 0 ? (float)$r['conso'] / $j : 0.0;
+        $out[] = [
+            'site_id'  => (int)$r['id'],
+            'nom'      => $r['nom'],
+            'restants' => (int)$r['restants'],
+            'conso_j'  => $cj,
+            'jours'    => $cj > 0 ? (int)floor((int)$r['restants'] / $cj) : null,
+        ];
+    }
+    usort($out, fn($a,$b) => [$a['jours']===null?1:0, $a['jours']??0] <=> [$b['jours']===null?1:0, $b['jours']??0]);
+    return $out;
 }
-usort($couverture, fn($a,$b) => [$a['jours']===null?1:0, $a['jours']??0] <=> [$b['jours']===null?1:0, $b['jours']??0]);
+$couverture = pdg_couverture(array_map(fn($r) => $r + ['conso' => $r['films']], $couv_raw));
 $seuil_couv_bas = 15;
 $couv_critiques = count(array_filter($couverture, fn($c) => $c['jours'] !== null && $c['jours'] < $seuil_couv_bas));
+
+// 4 bis ── Couverture PMMA : plaques en stock sur le site, consommées au
+// rythme des points journaliers de la période (plaques utilisées, comme les
+// films utilisés ci-dessus).
+$couv_pmma_raw = [];
+try {
+$couv_pmma_raw = db_fetch_all(
+    "SELECT s.id, s.nom,
+            COALESCE(st.restants,0) AS restants,
+            COALESCE(c.plaques,0)   AS conso,
+            COALESCE(c.jours,0)     AS jours
+     FROM sites s
+     LEFT JOIN (
+        SELECT p.site_id,
+               SUM(pu.utilises)             AS plaques,
+               COUNT(DISTINCT p.date_point) AS jours
+        FROM op_points_journaliers p
+        JOIN op_pmma_utilises pu ON pu.point_id = p.id
+        WHERE $df_p AND p.statut <> 'brouillon'
+        GROUP BY p.site_id
+     ) c ON c.site_id = s.id
+     LEFT JOIN (
+        SELECT site_id, SUM(quantite) AS restants
+        FROM stock_pmma_site GROUP BY site_id
+     ) st ON st.site_id = s.id
+     WHERE s.actif = 1 $sf_s
+     ORDER BY s.nom",
+    [$periode_val]
+);
+} catch (Throwable $e) {}
+$couverture_pmma = pdg_couverture($couv_pmma_raw);
+$couv_pmma_critiques = count(array_filter($couverture_pmma, fn($c) => $c['jours'] !== null && $c['jours'] < $seuil_couv_bas));
+
+// Stock PMMA par type et par site (survol d'une ligne de la couverture PMMA)
+$cov_pmma_types = [];
+try {
+    foreach (db_fetch_all(
+        "SELECT sp.site_id, sp.type_pmma AS code, SUM(sp.quantite) AS qte
+         FROM stock_pmma_site sp JOIN sites s ON s.id = sp.site_id
+         WHERE s.actif = 1 AND sp.quantite > 0 $sf_s
+         GROUP BY sp.site_id, sp.type_pmma
+         ORDER BY sp.site_id, qte DESC"
+    ) as $tr) {
+        $cov_pmma_types[$tr['site_id']][] = ['code' => $tr['code'], 'lbl' => '', 'films' => (int)$tr['qte']];
+    }
+} catch (Throwable $e) {}
+$js_cov_pmma_types = json_encode($cov_pmma_types);
 
 // Types de bobines par site (pour tooltip survol couverture)
 $cov_types_by_site = [];
@@ -1009,43 +1063,65 @@ include __DIR__ . '/../templates/header.php';
 
   <div class="biz-split">
 
-    <!-- Couverture de stock -->
-    <div class="biz-card">
+    <!-- Couverture de stock : films ou PMMA, au choix (bascule sans
+         rechargement ; les deux listes sont dans la page) -->
+    <?php
+    $cov_vues = [
+        'f' => ['lib' => 'Films', 'lignes' => $couverture,      'crit' => $couv_critiques,
+                'unite' => 'films',   'sous' => 'Jours de film restants', 'k' => 'cov'],
+        'p' => ['lib' => 'PMMA',  'lignes' => $couverture_pmma, 'crit' => $couv_pmma_critiques,
+                'unite' => 'plaques', 'sous' => 'Jours de PMMA restants', 'k' => 'covp'],
+    ];
+    ?>
+    <div class="biz-card cov-card" data-dash-nofiltre>
+      <input type="radio" name="cov-vue" id="cov-vue-f" class="cov-vue-in" value="f" checked>
+      <input type="radio" name="cov-vue" id="cov-vue-p" class="cov-vue-in" value="p">
       <div class="biz-card-hd">
         <div>
           <div class="biz-card-t">Couverture de stock</div>
-          <div class="biz-card-s">Jours de film restants au rythme observé · repère à <?= $seuil_couv_bas ?> j</div>
+          <?php foreach ($cov_vues as $v => $cv): ?>
+          <div class="biz-card-s cov-v-<?= $v ?>"><?= $cv['sous'] ?> au rythme observé · repère à <?= $seuil_couv_bas ?> j</div>
+          <?php endforeach; ?>
         </div>
-        <?php if ($couv_critiques > 0): ?>
-          <span class="alrt-pill alrt-warn"><i class="ph-duotone ph-warning-circle"></i>
-            <?= $couv_critiques ?> site<?= $couv_critiques > 1 ? 's' : '' ?> sous <?= $seuil_couv_bas ?> j</span>
-        <?php endif; ?>
+        <div class="cov-hd-d">
+          <div class="cov-tabs">
+            <?php foreach ($cov_vues as $v => $cv): ?>
+            <label for="cov-vue-<?= $v ?>" class="cov-tab cov-tab-<?= $v ?>"><?= $cv['lib'] ?><?php if ($cv['crit'] > 0): ?><span class="cov-tab-n" title="<?= $cv['crit'] ?> site<?= $cv['crit'] > 1 ? 's' : '' ?> sous <?= $seuil_couv_bas ?> j"><?= $cv['crit'] ?></span><?php endif; ?></label>
+            <?php endforeach; ?>
+          </div>
+          <?php foreach ($cov_vues as $v => $cv): if ($cv['crit'] > 0): ?>
+          <span class="alrt-pill alrt-warn cov-v-<?= $v ?>"><i class="ph-duotone ph-warning-circle"></i>
+            <?= $cv['crit'] ?> site<?= $cv['crit'] > 1 ? 's' : '' ?> sous <?= $seuil_couv_bas ?> j</span>
+          <?php endif; endforeach; ?>
+        </div>
       </div>
-      <?php if (empty($couverture)): ?>
+      <?php foreach ($cov_vues as $v => $cv): $lignes = $cv['lignes']; ?>
+      <div class="cov-v-<?= $v ?>">
+      <?php if (empty($lignes)): ?>
         <div class="biz-m-sub">Aucun site actif.</div>
       <?php else: ?>
-      <div class="biz-cov"<?= count($couverture)>4 ? ' style="max-height:240px;overflow-y:auto;padding-right:6px;scrollbar-width:thin;scrollbar-color:#cbd5e1 transparent;"' : '' ?>>
-        <?php foreach ($couverture as $c):
+      <div class="biz-cov"<?= count($lignes)>4 ? ' style="max-height:240px;overflow-y:auto;padding-right:6px;scrollbar-width:thin;scrollbar-color:#cbd5e1 transparent;"' : '' ?>>
+        <?php foreach ($lignes as $c):
           // Échelle de lecture : 60 jours d'autonomie remplissent la barre
           $pct  = $c['jours'] !== null ? min(100, $c['jours'] / 60 * 100) : 0;
           $bas  = $c['jours'] !== null && $c['jours'] < $seuil_couv_bas;
         ?>
-        <div class="biz-cov-r" data-sid="<?= $c['site_id'] ?>">
+        <div class="biz-cov-r" data-sid="<?= $c['site_id'] ?>" data-src="<?= $v ?>">
           <div style="min-width:0">
             <div class="biz-cov-n"><?= h($c['nom']) ?></div>
             <div class="biz-cov-s">
-              <?= number_format($c['restants'], 0, ',', ' ') ?> films<?= $c['conso_j'] > 0 ? ' · ' . ent($c['conso_j']) . ' /j' : '' ?>
+              <?= number_format($c['restants'], 0, ',', ' ') ?> <?= $cv['unite'] ?><?= $c['conso_j'] > 0 ? ' · ' . ent($c['conso_j']) . ' /j' : '' ?>
             </div>
           </div>
           <div class="biz-cov-bar">
-            <div class="biz-cov-f<?= $bas ? ' low' : '' ?>" data-b="cov-<?= (int)$c['site_id'] ?>" data-p="<?= round($pct,1) ?>" data-ax="w" style="width:<?= round($pct,1) ?>%"></div>
+            <div class="biz-cov-f<?= $bas ? ' low' : '' ?>" data-b="<?= $cv['k'] ?>-<?= (int)$c['site_id'] ?>" data-p="<?= round($pct,1) ?>" data-ax="w" style="width:<?= round($pct,1) ?>%"></div>
             <div class="biz-cov-mk" style="left:<?= round($seuil_couv_bas / 60 * 100, 1) ?>%"></div>
           </div>
           <div class="biz-cov-d">
             <?php if ($c['jours'] === null): ?>
               <span class="hc-badge" style="background:#f1f5f9;color:#5a6678">pas de conso.</span>
             <?php else: ?>
-              <span class="biz-cov-num" data-k="covj-<?= (int)$c['site_id'] ?>" data-v="<?= (int)$c['jours'] ?>" data-d="0"><?= $c['jours'] ?></span><span class="biz-cov-u">j</span>
+              <span class="biz-cov-num" data-k="<?= $cv['k'] ?>j-<?= (int)$c['site_id'] ?>" data-v="<?= (int)$c['jours'] ?>" data-d="0"><?= $c['jours'] ?></span><span class="biz-cov-u">j</span>
               <?php if ($bas): ?><span class="hc-badge hc-orange">réappro</span><?php endif; ?>
             <?php endif; ?>
           </div>
@@ -1053,6 +1129,8 @@ include __DIR__ . '/../templates/header.php';
         <?php endforeach; ?>
       </div>
       <?php endif; ?>
+      </div>
+      <?php endforeach; ?>
     </div>
 
     <!-- Fiabilité du stock -->
@@ -1946,7 +2024,11 @@ function showTip(e, html) {
 function hideTip() { document.getElementById('pdg-tip').style.display='none'; }
 
 // ══════ TOOLTIP COUVERTURE DE STOCK ══════
+// Détail par type au survol d'une ligne : types de bobines (films) ou types
+// de PMMA. Écoute posée sur le document : le changement de filtre remplace
+// le contenu de la page, et les nouvelles lignes répondent sans rien rebrancher.
 var covTypes = <?= $js_cov_types ?>;
+var covPmmaTypes = <?= $js_cov_pmma_types ?>;
 (function(){
   const tip = document.createElement('div');
   tip.className = 'cov-tip';
@@ -1954,20 +2036,21 @@ var covTypes = <?= $js_cov_types ?>;
 
   function fmt(n){ return Number(n).toLocaleString('fr-FR'); }
 
-  document.querySelectorAll('.biz-cov-r[data-sid]').forEach(row => {
-    row.addEventListener('mouseenter', e => {
-      const sid  = row.dataset.sid;
-      const rows = covTypes[sid];
-      if (!rows || !rows.length) return;
-      tip.innerHTML = rows.map(r =>
-        `<div class="cov-tip-row"><span class="cov-tip-lbl"><b style="color:#fff;margin-right:6px">${echapper(r.code)}</b>${echapper(r.lbl)}</span><span class="cov-tip-val">${fmt(r.films)}</span></div>`
-      ).join('');
-      tip.style.opacity = '1';
-      positionTip(e);
-    });
-    row.addEventListener('mousemove', positionTip);
-    row.addEventListener('mouseleave', () => { tip.style.opacity = '0'; });
+  let ligne = null;
+  document.addEventListener('mouseover', e => {
+    const row = e.target.closest ? e.target.closest('.biz-cov-r[data-sid]') : null;
+    if (row === ligne) return;
+    ligne = row;
+    if (!row) { tip.style.opacity = '0'; return; }
+    const rows = (row.dataset.src === 'p' ? covPmmaTypes : covTypes)[row.dataset.sid];
+    if (!rows || !rows.length) { tip.style.opacity = '0'; return; }
+    tip.innerHTML = rows.map(r =>
+      `<div class="cov-tip-row"><span class="cov-tip-lbl"><b style="color:#fff;margin-right:6px">${echapper(r.code)}</b>${echapper(r.lbl)}</span><span class="cov-tip-val">${fmt(r.films)}</span></div>`
+    ).join('');
+    tip.style.opacity = '1';
+    positionTip(e);
   });
+  document.addEventListener('mousemove', e => { if (ligne) positionTip(e); });
 
   function positionTip(e){
     const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -1977,6 +2060,22 @@ var covTypes = <?= $js_cov_types ?>;
     tip.style.left = x + 'px';
     tip.style.top  = y + 'px';
   }
+
+  // Films ou PMMA : le choix tient pendant la session et survit au
+  // changement de filtre (le contenu échangé revient sur « Films »).
+  let vue = 'f';
+  try { vue = sessionStorage.getItem('pdgCouvVue') || 'f'; } catch (e) {}
+  function appliquer(){
+    const r = document.getElementById('cov-vue-' + vue);
+    if (r && !r.checked) r.checked = true;
+  }
+  document.addEventListener('change', e => {
+    if (!e.target.classList || !e.target.classList.contains('cov-vue-in')) return;
+    vue = e.target.value;
+    try { sessionStorage.setItem('pdgCouvVue', vue); } catch (err) {}
+  });
+  appliquer();
+  new MutationObserver(appliquer).observe(document.body, { childList: true, subtree: true });
 })();
 
 // ══════ WIDGET PERFORMANCE PAR SITE ══════
@@ -2226,7 +2325,7 @@ window.addEventListener('resize', () => { clearTimeout(window._rt); window._rt=s
  "bobinesData":<?= $js_bobines ?>,"cmdsData":<?= $js_cmds ?>,
  "pmmaLabels":<?= $js_pmma_labels ?>,"pmmaTotals":<?= $js_pmma_totals ?>,
  "pmmaBas":<?= $js_pmma_bas ?>,"pmmaDetail":<?= $js_pmma_detail ?>,
- "covTypes":<?= $js_cov_types ?>,"pfwSites":<?= $js_pfw_sites ?>,
+ "covTypes":<?= $js_cov_types ?>,"covPmmaTypes":<?= $js_cov_pmma_types ?>,"pfwSites":<?= $js_pfw_sites ?>,
  "pfwQuarterDef":<?= (int)$pfw_quarter_def ?>}
 </script>
 
