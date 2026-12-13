@@ -271,7 +271,8 @@ function cflux_autorisation_active(): bool {
     return $a ??= db_colonne_existe('commandes', 'enlevement_autorise_at');
 }
 
-/** N+1 actifs du département Administration. */
+/** N+1 actifs du département Administration (code comparé sans la casse :
+ *  l'écran Départements enregistre les codes en minuscules). */
 function cflux_n1_administration(): array {
     static $ids = null;
     return $ids ??= array_map('intval', array_column(db_fetch_all(
@@ -279,7 +280,7 @@ function cflux_n1_administration(): array {
            FROM user_departements ud
            JOIN departements d ON d.id = ud.departement_id AND d.actif = 1
            JOIN users u ON u.id = ud.user_id AND u.actif = 1
-          WHERE d.code = ? AND ud.is_n1 = 1", [CFLUX_DEPT_AUTORISATION]), 'user_id'));
+          WHERE UPPER(d.code) = ? AND ud.is_n1 = 1", [CFLUX_DEPT_AUTORISATION]), 'user_id'));
 }
 
 /** Qui autorise : les N+1 de l'Administration, à défaut les administrateurs. */

@@ -618,7 +618,7 @@ function nav_n1_administration(array $user): bool {
     static $memo = [];
     return $memo[(int)$user['id']] ??= db_colonne_existe('commandes', 'enlevement_autorise_at') && (bool) db_fetch_value(
         "SELECT COUNT(*) FROM user_departements ud JOIN departements d ON d.id = ud.departement_id
-          WHERE ud.user_id = ? AND ud.is_n1 = 1 AND d.code = 'ADMINISTRATION' AND d.actif = 1",
+          WHERE ud.user_id = ? AND ud.is_n1 = 1 AND UPPER(d.code) = 'ADMINISTRATION' AND d.actif = 1",
         [(int)$user['id']]
     );
 }
