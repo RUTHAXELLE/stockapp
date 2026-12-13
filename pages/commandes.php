@@ -2285,6 +2285,13 @@ if (isset($_GET['export'], $_GET['id'])) {
 // ============================================================
 $f_site   = $site_force ?: (int)($_GET['site']   ?? 0);
 $f_statut = trim($_GET['statut'] ?? '');
+// N+1 de l'Administration : la page s'ouvre sur les commandes dont il doit
+// autoriser l'enlèvement (« Tous statuts » envoie statut= vide et l'annule).
+// Pas pour qui a son propre circuit (gestionnaire de stock, magasinier,
+// livreur, coordinateur).
+if (!isset($_GET['statut']) && $autor_ok && in_array((int)$user['id'], cflux_n1_administration(), true)
+    && !$is_gestionnaire && !$is_magasinier && !$is_livreur && !$is_coord)
+    $f_statut = 'a_autoriser';
 $where = ['1=1']; $params = [];
 if ($flux_ok && $is_livreur) { $where[] = 'c.livreur_id=?'; $params[] = (int)$user['id']; }
 elseif ($autor_seul) {
