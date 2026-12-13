@@ -38,6 +38,9 @@ $f_type      = (int)($_GET['type'] ?? 0);
 $f_search    = trim($_GET['q'] ?? '');
 $f_statut_stock = trim($_GET['statut_stock'] ?? '');
 $f_fin_cycle    = !empty($_GET['fin_cycle']);
+// Tuiles Opérationnels / Endommagés : sans les équipements en stock, comptés
+// dans leur propre tuile (Total = Opérationnels + En stock + Endommagés + HS).
+$f_hors_stock   = !empty($_GET['hors_stock']);
 
 $sites_list  = db_fetch_all("SELECT id,nom FROM sites WHERE actif=1 ORDER BY nom");
 $nomenclatures     = db_fetch_all("SELECT id,code,libelle,categorie,duree_vie_mois FROM nomenclatures WHERE categorie=? ORDER BY libelle", [$f_categorie]);
@@ -649,6 +652,7 @@ if ($f_search) {
 }
 if ($f_statut_stock) { $where[] = "e.statut_stock=?"; $params[] = $f_statut_stock; }
 if ($f_fin_cycle)    { $where[] = "e.date_fin_cycle IS NOT NULL AND e.date_fin_cycle < (CURRENT_DATE + INTERVAL 30 DAY)"; }
+if ($f_hors_stock)   { $where[] = "COALESCE(e.statut_stock,'') <> 'en_stock'"; }
 
 $equipements = db_fetch_all(
     "SELECT e.*, s.nom AS site_nom, n.libelle AS type_nom,
@@ -700,10 +704,12 @@ if ($f_type)   { $where_kpi[] = "e.nomenclature_id=?";  $params_kpi[] = $f_type;
 if ($f_search) { $where_kpi[] = "(e.numero_serie_interne LIKE ? OR e.marque LIKE ? OR e.modele LIKE ?)"; $params_kpi[] = "%$f_search%"; $params_kpi[] = "%$f_search%"; $params_kpi[] = "%$f_search%"; }
 $kpi = db_fetch_one(
     "SELECT COUNT(*) AS total,
-            SUM(CASE WHEN e.etat IN ('neuf','bon','usage') THEN 1 ELSE 0 END) AS ok,
-            SUM(CASE WHEN e.etat='endommage' THEN 1 ELSE 0 END) AS endo,
+            -- Une tuile par équipement : HS d'abord, puis en stock, puis
+            -- endommagé ou opérationnel (en service) : les quatre font le total.
+            SUM(CASE WHEN e.etat IN ('neuf','bon','usage') AND COALESCE(e.statut_stock,'') <> 'en_stock' THEN 1 ELSE 0 END) AS ok,
+            SUM(CASE WHEN e.etat='endommage' AND COALESCE(e.statut_stock,'') <> 'en_stock' THEN 1 ELSE 0 END) AS endo,
             SUM(CASE WHEN e.etat='hs' THEN 1 ELSE 0 END) AS hs,
-            SUM(CASE WHEN e.statut_stock='en_stock' THEN 1 ELSE 0 END) AS stock,
+            SUM(CASE WHEN e.statut_stock='en_stock' AND COALESCE(e.etat,'') <> 'hs' THEN 1 ELSE 0 END) AS stock,
             SUM(CASE WHEN e.statut_stock='en_utilisation' THEN 1 ELSE 0 END) AS utilisation,
             SUM(CASE WHEN e.date_fin_cycle IS NOT NULL AND e.date_fin_cycle < (CURRENT_DATE + INTERVAL 30 DAY) THEN 1 ELSE 0 END) AS fin_cycle
      FROM equipements e
@@ -735,9 +741,9 @@ $kpi_link = function(array $statut) use ($f_categorie, $f_site, $f_type, $f_sear
     return '?' . http_build_query($params);
 };
 $kpi_url_total    = $kpi_link([]);
-$kpi_url_ok       = $kpi_link(['etat' => 'ok']);
+$kpi_url_ok       = $kpi_link(['etat' => 'ok', 'hors_stock' => '1']);
 $kpi_url_hs       = $kpi_link(['etat' => 'hs']);
-$kpi_url_endo     = $kpi_link(['etat' => 'endommage']);
+$kpi_url_endo     = $kpi_link(['etat' => 'endommage', 'hors_stock' => '1']);
 $kpi_url_stock    = $kpi_link(['statut_stock' => 'en_stock']);
 $kpi_url_fincycle = $kpi_link(['fin_cycle' => '1']);
 $kpi_url_utilisation = $kpi_link(['statut_stock' => 'en_utilisation']);
@@ -891,8 +897,8 @@ include __DIR__ . '/../templates/header.php';
 <!-- ── KPIs ── -->
 <div class="equip-kpis" id="equipKpis" data-live>
   <a href="<?= h($kpi_url_total) ?>" class="ek<?= $kpi_active_total?' ek-active':'' ?>" title="Voir tous les équipements">          <div class="ek-val"><?= $kpi_total ?></div>                                          <div class="ek-lbl">Total</div></a>
-  <a href="<?= h($kpi_url_ok) ?>" class="ek green<?= $kpi_active_ok?' ek-active':'' ?>" title="Filtrer sur les équipements opérationnels">    <div class="ek-val" style="color:var(--success-d)"><?= $kpi_ok ?></div>                <div class="ek-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Opérationnels</div></a>
-  <a href="<?= h($kpi_url_endo) ?>" class="ek orange<?= $kpi_active_endo?' ek-active':'' ?>" title="Filtrer sur les équipements endommagés"><div class="ek-val" style="color:#b45309"><?= $kpi_endo ?></div><div class="ek-lbl"><i class="ph ph-warning-circle" aria-hidden="true"></i> Endommagés</div></a>
+  <a href="<?= h($kpi_url_ok) ?>" class="ek green<?= $kpi_active_ok?' ek-active':'' ?>" title="Équipements opérationnels en service (hors stock)">    <div class="ek-val" style="color:var(--success-d)"><?= $kpi_ok ?></div>                <div class="ek-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Opérationnels</div></a>
+  <a href="<?= h($kpi_url_endo) ?>" class="ek orange<?= $kpi_active_endo?' ek-active':'' ?>" title="Équipements endommagés hors stock"><div class="ek-val" style="color:#b45309"><?= $kpi_endo ?></div><div class="ek-lbl"><i class="ph ph-warning-circle" aria-hidden="true"></i> Endommagés</div></a>
   <a href="<?= h($kpi_url_hs) ?>" class="ek red<?= $kpi_active_hs?' ek-active':'' ?>" title="Filtrer sur les équipements hors service">      <div class="ek-val" style="color:var(--danger-d)"><?= $kpi_hs ?></div>                 <div class="ek-lbl"><i class="ph ph-x-circle" aria-hidden="true"></i> Hors service</div></a>
   <a href="<?= h($kpi_url_stock) ?>" class="ek purple<?= $kpi_active_stock?' ek-active':'' ?>" title="Filtrer sur les équipements en stock">   <div class="ek-val" style="color:#8e44ad"><?= $kpi_stock ?></div>                    <div class="ek-lbl"><i class="ph ph-package" aria-hidden="true"></i> En stock</div></a>
   <a href="<?= h($kpi_url_fincycle) ?>" class="ek orange<?= $kpi_active_fin?' ek-active':'' ?>" title="Filtrer sur les équipements en fin de cycle sous 30 jours">   <div class="ek-val" style="color:#f39c12"><?= $kpi_fin_cycle ?></div>               <div class="ek-lbl"><i class="ph ph-warning" aria-hidden="true"></i> Fin cycle &lt;30j</div></a>
@@ -905,6 +911,7 @@ include __DIR__ . '/../templates/header.php';
   <input type="hidden" name="categorie" value="<?= h($f_categorie) ?>">
   <input type="hidden" name="statut_stock" value="<?= h($f_statut_stock) ?>">
   <input type="hidden" name="fin_cycle" value="<?= $f_fin_cycle?'1':'' ?>">
+  <input type="hidden" name="hors_stock" value="<?= $f_hors_stock?'1':'' ?>">
 
   <?php if($role_slug !== 'coordinateur_site'): ?>
   <select name="site" onchange="equipFiltrer(this.form)" aria-label="Filtrer par site" style="padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;font-size:13px;background:white;outline:none">
@@ -940,7 +947,7 @@ include __DIR__ . '/../templates/header.php';
   </div>
 
   <a href="?categorie=<?= h($f_categorie) ?>" id="equipEffacerBtn" onclick="return equipEffacer(event)" class="btn btn-secondary btn-sm" title="Réinitialiser les filtres"
-     style="<?= ($f_site||$f_etat||$f_type||$f_search||$f_statut_stock||$f_fin_cycle) ? '' : 'display:none' ?>"><i class="ph ph-x" aria-hidden="true"></i> Effacer</a>
+     style="<?= ($f_site||$f_etat||$f_type||$f_search||$f_statut_stock||$f_fin_cycle||$f_hors_stock) ? '' : 'display:none' ?>"><i class="ph ph-x" aria-hidden="true"></i> Effacer</a>
 
   <?php if (can($perm_module, 'can_export')): ?>
   <a href="?categorie=<?= h($f_categorie) ?>&site=<?= $f_site ?>&etat=<?= h($f_etat) ?>&type=<?= $f_type ?>&q=<?= urlencode($f_search) ?>&statut_stock=<?= h($f_statut_stock) ?>&fin_cycle=<?= $f_fin_cycle?'1':'' ?>&export=1"
