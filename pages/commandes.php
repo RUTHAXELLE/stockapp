@@ -2132,6 +2132,7 @@ if (isset($_GET['bl'], $_GET['id'])) {
         "SELECT c.*, s.nom AS site_nom, d.nom AS depot_nom, d.type AS depot_type,
                 " . ($flux_ok ? "(SELECT CONCAT(lv.prenom,' ',lv.nom) FROM users lv WHERE lv.id = c.livreur_id)" : "NULL") . " AS livreur_nom,
                 " . ($autor_actif ? "(SELECT CONCAT(ua.prenom,' ',ua.nom) FROM users ua WHERE ua.id = c.enlevement_autorise_par)" : "NULL") . " AS autorise_nom,
+                " . ($autor_actif ? "(SELECT rf.nom FROM users uf JOIN roles rf ON rf.id = uf.role_id WHERE uf.id = c.enlevement_autorise_par)" : "NULL") . " AS autorise_fonction,
                 " . ($cis_ok ? "(SELECT co.numero_commande FROM commandes co WHERE co.id = c.commande_origine_id)" : "NULL") . " AS origine_numero,
                 CONCAT(u.prenom,' ',u.nom) AS agent,
                 CONCAT(ul.prenom,' ',ul.nom) AS expediteur_nom, ul.signature AS expediteur_signature,
@@ -2973,7 +2974,7 @@ function _bl_pdf(array $cmd): void {
             . $info('Quantité livrée / commandée', "$tot_liv / $tot_cmd") . "</tr>
     </table>"
     . (!empty($cmd['autorise_nom']) ? "<div style='background:#f0fdf4;border:1px solid #bbf7d0;padding:7px 13px;margin-bottom:14px;font-size:10.5px'>
-        <b style='color:#15803d'>Enlèvement autorisé</b> par " . $e($cmd['autorise_nom']) . " (N+1 Administration)"
+        <b style='color:#15803d'>Enlèvement autorisé</b> par " . $e($cmd['autorise_nom']) . (!empty($cmd['autorise_fonction']) ? ' (' . $e($cmd['autorise_fonction']) . ')' : '')
         . (!empty($cmd['enlevement_autorise_at']) ? " le " . date('d/m/Y à H:i', strtotime($cmd['enlevement_autorise_at'])) : '') . "</div>" : '')
     . ($notes !== '' ? "<div style='background:#f0f7ff;border:1px solid #bfdbfe;padding:9px 13px;margin-bottom:14px'>
         <div style='font-size:9px;text-transform:uppercase;color:#1D4ED8;font-weight:700;letter-spacing:.5px;margin-bottom:4px'>Notes de livraison</div>
