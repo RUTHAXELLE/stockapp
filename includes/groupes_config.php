@@ -553,6 +553,17 @@ function get_groupes_pour_role(string $role_slug): array {
     // achats_param).
     if (!in_array('DEMANDES', $groupes, true)) $groupes[] = 'DEMANDES';
     if (!in_array('ACHATS', $groupes, true)) $groupes[] = 'ACHATS';
+    // Stock : suit aussi la matrice des droits. Un rôle dont la carte
+    // ci-dessus n'a pas ce groupe (ex. RAF, DAF) l'obtient dès qu'un écran
+    // du Stock lui est ouvert en lecture dans Administration → Permissions.
+    // Seul le droit en base compte (pas l'option Magasin ni le N+1, qui ont
+    // déjà leur entrée Commandes dans Achats).
+    $u = current_user();
+    if (!in_array('STOCK', $groupes, true) && $u && ($u['role_slug'] ?? '') === $role_slug) {
+        foreach (_groupes_def()['STOCK']['nav'] ?? [] as $item) {
+            if (!empty($item['perm']) && can($item['perm'][0], $item['perm'][1])) { $groupes[] = 'STOCK'; break; }
+        }
+    }
     return $groupes;
 }
 
