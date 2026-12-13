@@ -553,16 +553,27 @@ function get_groupes_pour_role(string $role_slug): array {
     // achats_param).
     if (!in_array('DEMANDES', $groupes, true)) $groupes[] = 'DEMANDES';
     if (!in_array('ACHATS', $groupes, true)) $groupes[] = 'ACHATS';
-    // Stock : suit aussi la matrice des droits. Un rôle dont la carte
-    // ci-dessus n'a pas ce groupe (ex. RAF, DAF) l'obtient dès qu'un écran
-    // du Stock lui est ouvert en lecture dans Administration → Permissions.
-    // Seul le droit en base compte (pas l'option Magasin ni le N+1, qui ont
-    // déjà leur entrée Commandes dans Achats).
+    // Les groupes suivent aussi la matrice des droits : un rôle obtient un
+    // groupe absent de la carte ci-dessus (ex. Stock pour le RAF) dès qu'un
+    // de ses écrans lui est ouvert dans Administration → Permissions. Seul
+    // le droit en base compte (pas l'option Magasin ni le N+1, qui ont déjà
+    // leur entrée Commandes dans Achats). Hors Administration (réservée à
+    // l'admin), Inventaire (son propre droit, cf. get_groupes_utilisateur)
+    // et le Lecteur, limité à la vue PDG : ses droits de lecture servent aux
+    // liens de cette vue, pas à sa navigation.
     $u = current_user();
-    if (!in_array('STOCK', $groupes, true) && $u && ($u['role_slug'] ?? '') === $role_slug) {
-        foreach (_groupes_def()['STOCK']['nav'] ?? [] as $item) {
-            if (!empty($item['perm']) && can($item['perm'][0], $item['perm'][1])) { $groupes[] = 'STOCK'; break; }
+    if ($role_slug !== 'lecteur' && $u && ($u['role_slug'] ?? '') === $role_slug) {
+        $def = _groupes_def();
+        foreach (array_diff($all, $groupes, ['ADMINISTRATION', 'INVENTAIRE']) as $g) {
+            foreach ($def[$g]['nav'] ?? [] as $item) {
+                if (!empty($item['perm']) && empty($item['recette_only']) && can($item['perm'][0], $item['perm'][1])) {
+                    $groupes[] = $g;
+                    break;
+                }
+            }
         }
+        // Ordre d'origine des groupes (accueil, menu).
+        $groupes = array_values(array_intersect($all, $groupes));
     }
     return $groupes;
 }
