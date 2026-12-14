@@ -2610,6 +2610,7 @@ $kpi_row = db_fetch_one(
     "SELECT SUM(CASE WHEN c.statut='en_attente' THEN 1 ELSE 0 END) AS attente,
             SUM(CASE WHEN c.statut IN ('en_cours_livraison','livree_site') THEN 1 ELSE 0 END) AS en_cours,
             SUM(CASE WHEN c.statut='recu' THEN 1 ELSE 0 END) AS recu,
+            SUM(CASE WHEN c.statut='livre' THEN 1 ELSE 0 END) AS servie,
             SUM(CASE WHEN c.statut='modification_demandee' THEN 1 ELSE 0 END) AS a_corriger,
             SUM(CASE WHEN c.statut='en_attente_livraison' THEN 1 ELSE 0 END) AS a_preparer,
             SUM(CASE WHEN c.statut='prete_enlevement' THEN 1 ELSE 0 END) AS pretes,
@@ -2623,6 +2624,7 @@ $kpi = [
     'attente'        => (int)($kpi_row['attente'] ?? 0),
     'en_cours'       => (int)($kpi_row['en_cours'] ?? 0),
     'recu'           => (int)($kpi_row['recu'] ?? 0),
+    'servie'         => (int)($kpi_row['servie'] ?? 0),
     'a_corriger'     => (int)($kpi_row['a_corriger'] ?? 0),
     'a_preparer'     => (int)($kpi_row['a_preparer'] ?? 0),
     'pretes'         => (int)($kpi_row['pretes'] ?? 0),
@@ -3078,6 +3080,7 @@ include __DIR__ . '/../templates/header.php';
 .step.s-valide .s-num{color:#1d4ed8}.step.s-valide{background:#DBEAFE}
 .step.s-livraison .s-num{color:#f39c12}.step.s-livraison{background:#FFF7ED}
 .step.s-recu .s-num{color:#065f46}.step.s-recu{background:#D1FAE5}
+.step.s-servie .s-num{color:#0f766e}.step.s-servie{background:#CCFBF1}
 .step:hover{filter:brightness(.96)}
 .st-en_attente{background:#fef3c7;color:#92400e}
 .st-en_attente_livraison{background:#dbeafe;color:#1d4ed8}
@@ -3418,6 +3421,12 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
   <div class="step s-recu" onclick="filtrer('recu')">
     <div class="s-num"><?= $kpi['recu'] ?></div>
     <div class="s-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Reçu</div>
+  </div>
+  <?php /* commandes entièrement servies par sorties diverses : terminées,
+           sans passer par l'entrepôt ni la réception */ ?>
+  <div class="step s-servie" onclick="filtrer('livre')" title="Commandes entièrement servies par sorties diverses">
+    <div class="s-num"><?= $kpi['servie'] ?></div>
+    <div class="s-lbl"><i class="ph ph-check-circle" aria-hidden="true"></i> Servie</div>
   </div>
   <?php endif; ?>
 </div>
