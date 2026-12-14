@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../includes/helpers.php';
 require_once __DIR__ . '/../../includes/notifications.php';
 require_once __DIR__ . '/../../includes/audit.php';
 require_once __DIR__ . '/../../includes/achats.php';
+require_once __DIR__ . '/../../includes/upload.php';
 
 require_auth();
 $user = current_user();
@@ -280,8 +281,39 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$offre) json_response(false, 'Offre introuvable.');
         if ($offre['retenue']) json_response(false, "Annulez d'abord la sélection de cette offre avant de la supprimer.");
         db_query("DELETE FROM feb_offres WHERE id=?", [$offre_id]);
+        if ($offre['proforma']) upload_delete($offre['proforma'], 'feb');
         audit_log($uid, 'DELETE', 'achats', $post_feb_id, "Suppression offre #$offre_id (lot {$offre['lot']})");
         json_response(true, 'Offre supprimée.');
+    }
+
+    // ── Proforma d'une offre (facultatif) : le document du fournisseur sur
+    //    lequel repose l'offre, consultable par les valideurs de la FEB
+    //    (mes_visas.php). Joint, remplacé ou retiré tant que la FEB est en
+    //    traitement (gate ci-dessus), offre retenue ou non : il ne change ni
+    //    le fournisseur ni le montant reportés sur les lignes.
+    if ($action === 'joindre_proforma') {
+        $offre_id = (int)($_POST['offre_id'] ?? 0);
+        $offre = db_fetch_one("SELECT * FROM feb_offres WHERE id=? AND feb_id=?", [$offre_id, $post_feb_id]);
+        if (!$offre) json_response(false, 'Offre introuvable.');
+        $up = upload_document('fichier', 'feb', 'proforma_' . $post_feb_id . '_' . $offre_id, true);
+        if (!$up['success']) json_response(false, $up['message']);
+        $nom = mb_substr(basename($_FILES['fichier']['name'] ?? $up['filename']), 0, 255);
+        db_query("UPDATE feb_offres SET proforma=?, proforma_nom=? WHERE id=?", [$up['filename'], $nom, $offre_id]);
+        if ($offre['proforma']) upload_delete($offre['proforma'], 'feb');
+        audit_log($uid, 'UPDATE', 'achats', $post_feb_id,
+            ($offre['proforma'] ? 'Remplacement' : 'Ajout') . " du proforma — offre #$offre_id (lot {$offre['lot']}) : $nom");
+        json_response(true, $offre['proforma'] ? 'Proforma remplacé.' : 'Proforma joint.');
+    }
+
+    if ($action === 'retirer_proforma') {
+        $offre_id = (int)($_POST['offre_id'] ?? 0);
+        $offre = db_fetch_one("SELECT * FROM feb_offres WHERE id=? AND feb_id=?", [$offre_id, $post_feb_id]);
+        if (!$offre) json_response(false, 'Offre introuvable.');
+        if (!$offre['proforma']) json_response(false, "Cette offre n'a pas de proforma.");
+        db_query("UPDATE feb_offres SET proforma=NULL, proforma_nom=NULL WHERE id=?", [$offre_id]);
+        upload_delete($offre['proforma'], 'feb');
+        audit_log($uid, 'UPDATE', 'achats', $post_feb_id, "Retrait du proforma — offre #$offre_id (lot {$offre['lot']})");
+        json_response(true, 'Proforma retiré.');
     }
 
     // ── Annuler la retenue — remet le lot sans offre retenue (bloquant pour
@@ -693,11 +725,11 @@ include __DIR__ . '/../../templates/header.php';
   <div style="overflow-x:auto">
   <table class="ach-table">
     <thead><tr>
-      <th>Fournisseur</th><th>Délai</th><th>Conditions paiement</th><th>Montant TTC</th><th>Prix initial</th><th>Observation</th><th>Actions</th>
+      <th>Fournisseur</th><th>Délai</th><th>Conditions paiement</th><th>Montant TTC</th><th>Prix initial</th><th>Observation</th><th>Proforma</th><th>Actions</th>
     </tr></thead>
     <tbody>
       <?php if (!$offres): ?>
-        <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px">Aucune offre pour ce lot.</td></tr>
+        <tr><td colspan="8" style="text-align:center;color:var(--muted);padding:18px">Aucune offre pour ce lot.</td></tr>
       <?php endif; ?>
       <?php foreach ($offres as $o): ?>
       <tr class="<?= $o['retenue'] ? 'offre-retenue-row' : '' ?>">
@@ -707,6 +739,26 @@ include __DIR__ . '/../../templates/header.php';
         <td style="font-weight:700"><?= fmt_number((float)$o['montant_ttc']) ?> XOF</td>
         <td><?= $o['prix_initial'] !== null ? fmt_number((float)$o['prix_initial']) . ' XOF' : '—' ?></td>
         <td><?= h($o['observation'] ?: '—') ?></td>
+        <td style="white-space:nowrap">
+          <?php if ($o['proforma']): ?>
+            <a href="<?= h(upload_url($o['proforma'], 'feb')) ?>" target="_blank" rel="noopener" title="<?= h($o['proforma_nom'] ?: '') ?>"
+               style="font-weight:600"><i class="ph ph-file-pdf" aria-hidden="true"></i> Voir</a>
+            <?php if ($editable): ?>
+            <button type="button" class="btn btn-secondary btn-sm" title="Remplacer le proforma"
+                    aria-label="Remplacer le proforma de <?= h($o['fournisseur_nom'] ?: '') ?>"
+                    onclick="febChoisirProforma(<?= (int)$o['id'] ?>)"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i></button>
+            <button type="button" class="btn btn-secondary btn-sm" title="Retirer le proforma"
+                    aria-label="Retirer le proforma de <?= h($o['fournisseur_nom'] ?: '') ?>"
+                    onclick="febRetirerProforma(<?= (int)$o['id'] ?>)"><i class="ph ph-x" aria-hidden="true"></i></button>
+            <?php endif; ?>
+          <?php elseif ($editable): ?>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="febChoisirProforma(<?= (int)$o['id'] ?>)"
+                    aria-label="Joindre le proforma de <?= h($o['fournisseur_nom'] ?: '') ?>">
+              <i class="ph ph-paperclip" aria-hidden="true"></i> Joindre</button>
+          <?php else: ?>
+            <span style="color:var(--muted)">—</span>
+          <?php endif; ?>
+        </td>
         <td style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <?php if ($o['retenue']): ?>
             <span class="ach-badge badge-stock">Retenue</span>
@@ -773,6 +825,9 @@ include __DIR__ . '/../../templates/header.php';
     </div>
   </div>
 </div>
+
+<!-- Proforma : un seul sélecteur de fichier pour toutes les offres -->
+<input type="file" id="of-proforma" accept=".pdf,.jpg,.jpeg,.png,.webp" style="display:none" onchange="febJoindreProforma(this)">
 
 <!-- MODALE offre -->
 <div class="ach-modal-bg" id="offre-modal">
@@ -992,6 +1047,31 @@ function febEnregistrerOffre() {
     // rouvrirait la fenêtre de double envoi qu'on vient de fermer.
     setTimeout(() => location.reload(), 500);
   }).catch(() => { relacher(); err.textContent = "La requête n'a pas abouti — réessayez."; err.style.display = 'block'; });
+}
+// ── Proforma d'une offre ────────────────────────────────────
+let proformaOffre = 0;
+function febChoisirProforma(id) {
+  proformaOffre = id;
+  const input = document.getElementById('of-proforma');
+  input.value = '';
+  input.click();
+}
+function febJoindreProforma(input) {
+  const f = input.files && input.files[0];
+  if (!f || !proformaOffre) return;
+  if (f.size > 10 * 1024 * 1024) { toast('Fichier trop volumineux (10 Mo au maximum).', 'danger'); return; }
+  toast('Envoi du proforma…', 'success');
+  febPost({ action: 'joindre_proforma', offre_id: proformaOffre, fichier: f }).then(res => {
+    toast(res.message, res.success ? 'success' : 'danger');
+    if (res.success) setTimeout(() => location.reload(), 500);
+  }).catch(() => toast("L'envoi n'a pas abouti — réessayez.", 'danger'));
+}
+function febRetirerProforma(id) {
+  if (!confirm('Retirer le proforma de cette offre ?')) return;
+  febPost({ action: 'retirer_proforma', offre_id: id }).then(res => {
+    toast(res.message, res.success ? 'success' : 'danger');
+    if (res.success) setTimeout(() => location.reload(), 500);
+  });
 }
 function febSupprimerOffre(id) {
   if (!confirm('Supprimer cette offre ?')) return;

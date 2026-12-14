@@ -93,7 +93,13 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
             'departement_nom'=> $departement_nom ?: '—',
             'etape_label'    => $feb['workflow_snapshot'][(int)$feb['etape_actuelle']]['label'] ?? '',
             'lots'           => $lots,
-            'offres'         => $offres_par_lot,
+            // Proforma de chaque offre : lien de consultation, pas le nom
+            // du fichier rangé.
+            'offres'         => array_map(fn($os) => array_map(function ($o) {
+                $o['proforma_url'] = $o['proforma'] ? upload_url($o['proforma'], 'feb') : null;
+                unset($o['proforma']);
+                return $o;
+            }, $os), $offres_par_lot),
             'budget'         => $budget,
             'pieces'         => array_map(fn($p) => [
                 'nom_origine' => $p['nom_origine'], 'url' => upload_url($p['fichier'], 'feb'),
@@ -496,7 +502,7 @@ function mvPost(data) {
   Object.entries(data).forEach(([k, v]) => fd.append(k, v));
   return fetch(window.location.href, { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: fd }).then(r => r.json());
 }
-const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 function mvOuvrir(febId) {
   mvPost({ action: 'get_detail', feb_id: febId }).then(res => {
@@ -536,6 +542,7 @@ function mvOuvrir(febId) {
           <td>${o.delai_annonce != null ? o.delai_annonce + ' j' : '—'}</td>
           <td>${esc(o.conditions_paiement || '—')}</td>
           <td>${Number(o.montant_ttc).toLocaleString('fr-FR')} XOF</td>
+          <td>${o.proforma_url ? `<a href="${esc(o.proforma_url)}" target="_blank" rel="noopener" title="${esc(o.proforma_nom || '')}"><i class="ph ph-file-pdf" aria-hidden="true"></i> Voir</a>` : '<span style="color:var(--muted)">—</span>'}</td>
           <td>${o.retenue == 1 ? '<span class="ach-badge badge-retenue">Retenue</span>' : ''}</td>
         </tr>`).join('');
       return `
@@ -543,8 +550,8 @@ function mvOuvrir(febId) {
           <div class="lot-hdr">Lot ${esc(lot.lot)} — ${lot.nb_articles} article(s), ${lot.somme_quantites} unité(s)</div>
           <table class="ach-table"><thead><tr><th>Désignation</th><th>Qté</th><th>Type</th><th>Montant</th></tr></thead>
             <tbody>${lignesHtml}</tbody></table>
-          <table class="ach-table"><thead><tr><th>Fournisseur</th><th>Délai</th><th>Conditions</th><th>Montant</th><th></th></tr></thead>
-            <tbody>${offresHtml || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">Aucune offre.</td></tr>'}</tbody></table>
+          <table class="ach-table"><thead><tr><th>Fournisseur</th><th>Délai</th><th>Conditions</th><th>Montant</th><th>Proforma</th><th></th></tr></thead>
+            <tbody>${offresHtml || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">Aucune offre.</td></tr>'}</tbody></table>
         </div>`;
     }).join('') || '<div class="ach-empty">Aucun lot à comparer (FEB entièrement servie sur stock).</div>';
 
