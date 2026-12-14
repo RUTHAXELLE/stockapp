@@ -16,6 +16,11 @@ require_auth();
 require_permission('inventaire_sessions', 'can_read');
 
 $user        = current_user();
+const SES_STATUTS = [
+    'ouverte'  => '⏳ Ouverte',
+    'cloturee' => '<i class="ph ph-check-circle" aria-hidden="true"></i> Clôturée',
+    'annulee'  => '<i class="ph ph-prohibit" aria-hidden="true"></i> Annulée',
+];
 $page_title  = "Sessions d'inventaire";
 $active_page = 'inventaire_sessions';
 
@@ -56,6 +61,33 @@ function ses_sites_session(int $session_id): array {
     }
     unset($s);
     return $sites;
+}
+
+// ── Annulation d'une session ouverte (ouverte par erreur, abandonnée…).
+//    Possible tant qu'aucun inventaire de la session n'est validé : un
+//    inventaire validé a déjà réajusté le stock, on ne le défait pas ici.
+//    Réservée aux profils qui annulent les fiches (droit de valider
+//    l'inventaire) : au moins un des quatre droits, et celui de chaque type
+//    dont une fiche en cours sera annulée. Aucun stock touché : une fiche en
+//    cours n'en a jamais modifié.
+//    Retourne [peut_annuler, raison du refus, fiches en cours par type].
+function ses_annulation(int $session_id): array {
+    $en_cours = [];
+    foreach (INV_TABLES as $type => $t) {
+        if ((int)db_fetch_value("SELECT COUNT(*) FROM {$t['inv']} WHERE session_id=? AND statut='valide'", [$session_id]))
+            return [false, 'Un inventaire de cette session est déjà validé : elle ne peut plus être annulée.', []];
+        $ids = array_map('intval', array_column(db_fetch_all(
+            "SELECT id FROM {$t['inv']} WHERE session_id=? AND statut='brouillon'", [$session_id]), 'id'));
+        if ($ids) $en_cours[$type] = $ids;
+    }
+    $droits = array_filter(FONCTION_INV_VALIDER, fn($f) => droit_fonction($f));
+    if (!$droits)
+        return [false, "Seuls les profils qui valident l'inventaire peuvent annuler une session.", $en_cours];
+    foreach (array_keys($en_cours) as $type)
+        if (!isset($droits[$type]))
+            return [false, 'Une fiche ' . ['bobines' => 'bobines', 'rivets' => 'rivets', 'pmma' => 'PMMA', 'equipements' => 'équipements'][$type]
+                . " est en cours : seul un profil qui valide cet inventaire peut annuler la session.", $en_cours];
+    return [true, '', $en_cours];
 }
 
 // ============================================================
@@ -215,6 +247,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         json_response(true, 'Session clôturée.');
     }
 
+    if ($action === 'annuler') {
+        $session_id = (int)($_POST['session_id'] ?? 0);
+        $session = db_fetch_one("SELECT * FROM inventaire_sessions WHERE id=?", [$session_id]);
+        if (!$session) json_response(false, 'Session introuvable.');
+        if ($session['statut'] !== 'ouverte') json_response(false, 'Seule une session ouverte peut être annulée.');
+        $motif = trim($_POST['motif'] ?? '');
+        if ($motif === '') json_response(false, "Le motif de l'annulation est obligatoire.");
+
+        db_begin();
+        try {
+            // Verrou sur la session : deux annulations simultanées ne passent
+            // pas ensemble ; les fiches ne sont annulées que si elles sont
+            // toujours en cours (WHERE statut='brouillon').
+            $session = db_fetch_one("SELECT * FROM inventaire_sessions WHERE id=? FOR UPDATE", [$session_id]);
+            if (($session['statut'] ?? '') !== 'ouverte') { db_rollback(); json_response(false, 'Seule une session ouverte peut être annulée.'); }
+            [$ok, $raison, $en_cours] = ses_annulation($session_id);
+            if (!$ok) { db_rollback(); json_response(false, $raison); }
+
+            $qui  = trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? ''));
+            $mention = 'Annulé le ' . date('d/m/Y H:i') . ' par ' . $qui . ' : ' . $motif;
+            $nb = 0;
+            foreach ($en_cours as $type => $ids) {
+                $table = INV_TABLES[$type]['inv'];
+                foreach ($ids as $inv_id) {
+                    $notes = db_fetch_value("SELECT notes FROM $table WHERE id=?", [$inv_id]);
+                    $n = db_query("UPDATE $table SET statut='annule', notes=? WHERE id=? AND statut='brouillon'",
+                        [trim(($notes ?? '') . "\n" . $mention . ' (session annulée)'), $inv_id])->rowCount();
+                    if ($n) {
+                        $nb++;
+                        audit_log($user['id'], 'UPDATE', $table, $inv_id, "Annulation inventaire $type #$inv_id avec la session #$session_id — motif : $motif");
+                    }
+                }
+            }
+            db_query("UPDATE inventaire_sessions SET statut='annulee', notes=?, cloturee_par=?, cloturee_at=NOW() WHERE id=? AND statut='ouverte'",
+                [trim(($session['notes'] ?? '') . "\n" . $mention), $user['id'], $session_id]);
+            audit_log($user['id'], 'UPDATE', 'inventaire_sessions', $session_id,
+                "Annulation session inventaire #$session_id ($nb fiche(s) en cours annulée(s)) — motif : $motif");
+            db_commit();
+        } catch (Exception $e) { db_rollback(); json_response(false, 'Erreur : ' . $e->getMessage()); }
+        json_response(true, 'Session annulée' . ($nb ? " ($nb fiche" . ($nb > 1 ? 's' : '') . ' en cours annulée' . ($nb > 1 ? 's' : '') . ')' : '') . '.');
+    }
+
     json_response(false, 'Action inconnue.');
 }
 
@@ -240,6 +314,7 @@ if ($detail_id) {
     $nb_en_cours = count(array_filter($sites_session, fn($s) => !$s['cloture'] && in_array('brouillon', [$s['inv_statut'], $s['riv_statut'], $s['pmma_statut'], $s['equip_statut']], true)));
     $nb_attente  = $nb_total - $nb_clotures - $nb_en_cours;
     $peut_cloturer = $session['statut'] === 'ouverte' && $nb_total > 0 && $nb_clotures === $nb_total;
+    [$peut_annuler] = $session['statut'] === 'ouverte' ? ses_annulation($detail_id) : [false];
 }
 
 $sessions = db_fetch_all(
@@ -275,6 +350,7 @@ include __DIR__ . '/../templates/header.php';
 .ses-k-lbl{font-size:12px;color:var(--muted);margin-top:4px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
 .statut-badge{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700}
 .statut-ouverte{background:#e8f4f9;color:#1565c0} .statut-cloturee{background:#d5f5e3;color:#1e7e40}
+.statut-annulee{background:#f1f5f9;color:#64748b}
 .site-statut{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700}
 .site-statut.non_commence{background:#f1f5f9;color:#64748b}
 .site-statut.en_cours{background:#fef9e7;color:#9a6c00}
@@ -293,7 +369,7 @@ include __DIR__ . '/../templates/header.php';
       <a href="<?= APP_URL ?>/pages/inventaire_sessions.php" style="color:var(--muted);font-size:13px;text-decoration:none">← Sessions</a>
       <h2 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:19px;font-weight:800;color:var(--navy);margin-top:4px">
         <?= h($session['libelle'] ?: 'Session du ' . fmt_date($session['date_debut'])) ?>
-        <span class="statut-badge statut-<?= $session['statut'] ?>"><?= $session['statut']==='ouverte'?'⏳ Ouverte':'<i class="ph ph-check-circle" aria-hidden="true"></i> Clôturée' ?></span>
+        <span class="statut-badge statut-<?= $session['statut'] ?>"><?= SES_STATUTS[$session['statut']] ?? h($session['statut']) ?></span>
       </h2>
       <p style="font-size:13px;color:var(--muted);margin-top:4px">
         <?= h(inv_periode_label($session['type_periode'] ?? 'mensuel')) ?>
@@ -301,21 +377,35 @@ include __DIR__ . '/../templates/header.php';
         · Ouverte par <?= h($session['ouverte_par_nom'] ?? '—') ?>
         <?php if ($session['statut'] === 'cloturee'): ?>
         · Clôturée par <?= h($session['cloturee_par_nom'] ?? '—') ?> le <?= fmt_datetime($session['cloturee_at']) ?>
+        <?php elseif ($session['statut'] === 'annulee'): ?>
+        · Annulée par <?= h($session['cloturee_par_nom'] ?? '—') ?> le <?= fmt_datetime($session['cloturee_at']) ?>
         <?php endif; ?>
       </p>
+      <?php if ($session['statut'] === 'annulee' && trim((string)$session['notes']) !== ''): ?>
+      <p style="font-size:12.5px;color:#64748b;margin-top:4px;white-space:pre-line"><?= h(trim($session['notes'])) ?></p>
+      <?php endif; ?>
     </div>
-    <?php if ($peut_cloturer): ?>
-    <button class="btn btn-success" onclick="cloturerSession(<?= $session['id'] ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Clôturer la session</button>
-    <?php elseif ($session['statut'] === 'ouverte'): ?>
-    <span style="font-size:12.5px;color:var(--muted)"><i class="ph ph-lock" aria-hidden="true"></i> Clôture possible une fois tous les sites clôturés</span>
-    <?php endif; ?>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end">
+      <?php if ($peut_cloturer): ?>
+      <button class="btn btn-success" onclick="cloturerSession(<?= $session['id'] ?>)"><i class="ph ph-check-circle" aria-hidden="true"></i> Clôturer la session</button>
+      <?php elseif ($session['statut'] === 'ouverte'): ?>
+      <span style="font-size:12.5px;color:var(--muted)"><i class="ph ph-lock" aria-hidden="true"></i> Clôture possible une fois tous les sites clôturés</span>
+      <?php endif; ?>
+      <?php if ($peut_annuler): ?>
+      <button class="btn btn-secondary" style="color:#b91c1c" onclick="annulerSession(<?= $session['id'] ?>)"><i class="ph ph-prohibit" aria-hidden="true"></i> Annuler la session</button>
+      <?php endif; ?>
+    </div>
   </div>
 
+  <?php /* Session annulée : ses fiches annulées ne bloquent plus la clôture
+           (ses_sites_session) — un avancement « clôturé » serait trompeur. */
+  if ($session['statut'] !== 'annulee'): ?>
   <div class="ses-kpi">
     <div class="ses-k"><div class="ses-k-val"><?= $nb_total ?></div><div class="ses-k-lbl">Sites concernés</div></div>
     <div class="ses-k orange"><div class="ses-k-val" style="color:#f39c12"><?= $nb_en_cours + $nb_attente ?></div><div class="ses-k-lbl">En cours / non commencés</div></div>
     <div class="ses-k green"><div class="ses-k-val" style="color:var(--success-d)"><?= $nb_clotures ?></div><div class="ses-k-lbl">Clôturés</div></div>
   </div>
+  <?php endif; ?>
 
   <div class="card">
     <div class="card-header"><h3><i class="ph ph-chart-bar" aria-hidden="true"></i> Récapitulatif par site</h3></div>
@@ -419,8 +509,8 @@ include __DIR__ . '/../templates/header.php';
             <td style="font-weight:600;white-space:nowrap"><?= fmt_date($s['date_debut']) ?> → <?= fmt_date($s['date_fin']) ?></td>
             <td><?= h($s['libelle'] ?: '—') ?></td>
             <td style="text-align:center;font-weight:700"><?= $s['nb_sites'] ?></td>
-            <td style="text-align:center"><?= $s['nb_clotures'] ?> / <?= $s['nb_sites'] ?></td>
-            <td><span class="statut-badge statut-<?= $s['statut'] ?>"><?= $s['statut']==='ouverte'?'⏳ Ouverte':'<i class="ph ph-check-circle" aria-hidden="true"></i> Clôturée' ?></span></td>
+            <td style="text-align:center"><?= $s['statut'] === 'annulee' ? '<span style="color:var(--muted)">—</span>' : $s['nb_clotures'] . ' / ' . $s['nb_sites'] ?></td>
+            <td><span class="statut-badge statut-<?= $s['statut'] ?>"><?= SES_STATUTS[$s['statut']] ?? h($s['statut']) ?></span></td>
             <td style="font-size:12px;color:var(--muted)"><?= h($s['ouverte_par_nom'] ?? '—') ?></td>
             <td><a href="?id=<?= $s['id'] ?>" class="btn btn-secondary btn-sm"><i class="ph ph-eye" aria-hidden="true"></i> Voir</a></td>
           </tr>
@@ -531,6 +621,12 @@ async function ouvrirSession(){
 async function cloturerSession(id){
   if(!confirm('Clôturer cette session ? Cette action est définitive.'))return;
   const d=await ap({action:'cloturer',session_id:id});
+  if(d.success){toast(d.message);setTimeout(()=>location.reload(),700);}else toast(d.message,'error');
+}
+async function annulerSession(id){
+  const motif=(prompt("Motif de l'annulation (obligatoire), par exemple « session ouverte par erreur ».\n\nLes fiches en cours de la session seront annulées elles aussi. Aucun stock n'est touché ; la session restera consultable avec le statut « Annulée ».")||'').trim();
+  if(!motif)return;
+  const d=await ap({action:'annuler',session_id:id,motif});
   if(d.success){toast(d.message);setTimeout(()=>location.reload(),700);}else toast(d.message,'error');
 }
 <?php endif; ?>

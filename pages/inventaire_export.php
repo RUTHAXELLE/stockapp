@@ -57,7 +57,8 @@ if (!$types_dispo) {
 // Le filtre porte sur l'inventaire (session) par son nom, pas sur des dates :
 // un inventaire validé en retard reste rattaché à sa session. -1 = inventaires
 // créés hors de toute session.
-$sessions = db_fetch_all("SELECT id, libelle, date_debut, date_fin FROM inventaire_sessions ORDER BY date_debut DESC, id DESC");
+// Une session annulée n'a plus d'inventaire à exporter (ses fiches le sont aussi).
+$sessions = db_fetch_all("SELECT id, libelle, date_debut, date_fin FROM inventaire_sessions WHERE statut <> 'annulee' ORDER BY date_debut DESC, id DESC");
 $session_nom = fn(array $x) => trim((string)($x['libelle'] ?? '')) !== ''
     ? trim((string)$x['libelle'])
     : 'Inventaire du ' . fmt_date($x['date_debut']) . ' au ' . fmt_date($x['date_fin']);
