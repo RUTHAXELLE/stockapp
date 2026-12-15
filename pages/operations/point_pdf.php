@@ -238,6 +238,10 @@ if (is_array($comp) && !empty($comp['has_ecart'])) {
         if ((int)$l['ecart'] !== 0)
             $lignes[] = "Bobine {$l['numero']} : {$l['coordinateur']} film(s) déclaré(s), {$l['optoplate']} plaque(s) sur OptoPlate (" . pdf_signe((int)$l['ecart']) . ")";
     }
+    foreach ($comp['pmma'] ?? [] as $l) {
+        if ((int)$l['ecart'] !== 0)
+            $lignes[] = "{$l['libelle']} : {$l['coordinateur']} utilisé(s) déclaré(s), {$l['optoplate']} plaque(s) sur OptoPlate (" . pdf_signe((int)$l['ecart']) . ")";
+    }
     $alertes[] = [$justif !== '' ? 'warning' : 'danger', 'Écart OptoPlate',
                   $justif !== '' ? 'Validé malgré un écart avec OptoPlate' : 'Écart avec OptoPlate',
                   implode("\n", array_merge($lignes, $justif !== '' ? ['Justification du superviseur : « ' . $justif . ' »'] : [])),];
@@ -351,6 +355,10 @@ if (is_array($comp)) {
     foreach ($comp['par_bobine'] ?? [] as $l) {
         if ((int)$l['ecart'] !== 0)
             $opto_lignes[] = ['Bobine ' . $l['numero'] . ' (films / plaques)', (int)$l['coordinateur'], (int)$l['optoplate'], (int)$l['ecart']];
+    }
+    foreach ($comp['pmma'] ?? [] as $l) {
+        if ((int)$l['ecart'] !== 0)
+            $opto_lignes[] = [$l['libelle'] . ' (utilisés / plaques)', (int)$l['coordinateur'], (int)$l['optoplate'], (int)$l['ecart']];
     }
 }
 $a_ecart_opto = is_array($comp) && !empty($comp['has_ecart']);

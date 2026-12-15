@@ -139,6 +139,39 @@ function op_films_imprimes(int $site_id, string $du, string $au): ?array {
 }
 
 /**
+ * PMMA consommés par OptoPlate un jour donné sur un site, par type :
+ * [lettre A|B|C|D => n]. Le type est la 1re lettre du n° de consommable de
+ * la plaque (confirmé par l'exploitation le 15/12/2026). Même règle que les
+ * films : une plaque compte le jour de son impression, posée ou en attente
+ * de pose (« reserved »), réimpressions comprises ; les incidents de
+ * production restent à part. Sans la date d'impression importée : plaques
+ * posées du jour.
+ */
+function op_pmma_imprimes(int $site_id, string $date): array {
+    $par_impression = db_colonne_existe('import_optoplate', 'date_impression');
+    $r = [];
+    foreach (db_fetch_all(
+        "SELECT UPPER(SUBSTRING(TRIM(num_consommable) FROM 1 FOR 1)) AS lettre, COUNT(*) AS n
+         FROM import_optoplate
+         WHERE site_id=? AND " . ($par_impression ? "date_impression = ?" : "CAST(date_installation AS date) = ?") . "
+           AND COALESCE(TRIM(num_consommable), '') <> ''
+           AND (statut_plaque IN ('in_use','reserved','in_use_need_reprint')
+                OR type_desactivation IN ('Duplicata','Modification POST'))
+         GROUP BY 1", [$site_id, $date]) as $l)
+        $r[(string)$l['lettre']] = (int)$l['n'];
+    return $r;
+}
+
+/** Type PMMA du point (code « Type A », « TYPE B »…) → lettre de série. */
+function op_pmma_lettre(string $type_pmma): string {
+    static $series = null;
+    $series ??= array_column(db_fetch_all("SELECT UPPER(TRIM(code)) AS code, UPPER(TRIM(serie)) AS serie FROM op_types_pmma"), 'serie', 'code');
+    $t = strtoupper(trim($type_pmma));
+    if (!empty($series[$t])) return $series[$t];
+    return preg_match('/([A-Z])\s*$/', $t, $m) ? $m[1] : $t;
+}
+
+/**
  * Calcule, pour un site et une date (jour calendaire, 0h-23h59), ce
  * qu'OptoPlate a enregistré :
  *  - primo       : ['VP'=>['vehicules'=>n,'plaques'=>n], 'CAM'=>...] — poses
@@ -398,6 +431,26 @@ function op_comparer_point(array $point): array {
         $par_bobine[] = $ligne;
     }
 
+    // PMMA par type : PMMA UTILISÉS déclarés par le coordinateur vs plaques
+    // imprimées du jour par OptoPlate, type lu sur le n° de consommable. Les
+    // PMMA endommagés et non conformes ne sont pas comparés.
+    $coord_pmma = [];
+    foreach (db_fetch_all("SELECT type_pmma, SUM(utilises) AS n FROM op_pmma_utilises WHERE point_id=? GROUP BY type_pmma",
+                          [(int)$point['id']]) as $r) {
+        $l = op_pmma_lettre((string)$r['type_pmma']);
+        $coord_pmma[$l] = ($coord_pmma[$l] ?? 0) + (int)$r['n'];
+    }
+    $opt_pmma = op_pmma_imprimes($site_id, $date);
+    $lettres = array_unique(array_merge(array_keys($coord_pmma), array_keys($opt_pmma)));
+    sort($lettres);
+    $pmma = [];
+    foreach ($lettres as $l) {
+        $c = $coord_pmma[$l] ?? 0; $o = $opt_pmma[$l] ?? 0;
+        if ($c === 0 && $o === 0) continue;
+        if ($c !== $o) $has_ecart = true;
+        $pmma[] = ['type' => $l, 'libelle' => 'PMMA type ' . $l, 'coordinateur' => $c, 'optoplate' => $o, 'ecart' => $c - $o];
+    }
+
     return [
         'primo'       => $primo,
         'duplicata'   => ['coordinateur' => $coord_dup, 'optoplate' => $opt_dup, 'ecart' => $ecart_dup],
@@ -405,6 +458,7 @@ function op_comparer_point(array $point): array {
         'post_immat'  => ['coordinateur' => $coord_pi,  'optoplate' => $opt_pi,  'ecart' => $ecart_pi],
         'endommages'  => $endommages,
         'par_bobine'  => $par_bobine,
+        'pmma'        => $pmma,
         'total_optoplate_jour' => $opto['total_jour'],
         'has_ecart'   => $has_ecart,
     ];

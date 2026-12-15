@@ -4540,7 +4540,7 @@ async function ouvrirComparaisonOptoplate(id, date){
         <textarea class="form-control" id="comp-justif" rows="3" placeholder="Import OptoPlate non disponible…"></textarea>
       </div>`;
   } else {
-    const toutes = [...c.primo, c.duplicata, ...(c.duplicata_plaques ? [c.duplicata_plaques] : []), c.post_immat, ...c.endommages, ...(c.par_bobine||[])];
+    const toutes = [...c.primo, c.duplicata, ...(c.duplicata_plaques ? [c.duplicata_plaques] : []), c.post_immat, ...c.endommages, ...(c.par_bobine||[]), ...(c.pmma||[])];
     const nbEcarts = toutes.filter(r => r.ecart !== 0).length;
 
     const primoCards = c.primo.map(r => compCategCard(VEH_ICON_COMP[r.code], VEH_BG_COMP[r.code], VEH_FG_COMP[r.code], r.libelle, r.coordinateur, r.optoplate, r.ecart)).join('');
@@ -4555,6 +4555,9 @@ async function ouvrirComparaisonOptoplate(id, date){
     const bobineList = (c.par_bobine||[]).length
       ? c.par_bobine.map(r => compListRow('Bobine ' + r.numero + (r.deja_decomptes ? `<div style="font-weight:400;font-size:11px;color:var(--muted);margin-top:2px">${r.deja_decomptes} film(s) OptoPlate déjà décomptés à l'arrivée de la bobine (stock d'entrée ${r.stock_arrivee}/${r.qte_initiale}) : non comptés ici</div>` : ''), r.coordinateur, r.optoplate, r.ecart, 'ph-film-strip')).join('')
       : `<div style="padding:16px;text-align:center;color:var(--muted);font-size:12.5px">Aucune donnée par bobine.</div>`;
+    const pmmaList = (c.pmma||[]).length
+      ? c.pmma.map(r => compListRow(escEndo(r.libelle), r.coordinateur, r.optoplate, r.ecart, 'ph-rectangle')).join('')
+      : `<div style="padding:16px;text-align:center;color:var(--muted);font-size:12.5px">Aucun PMMA utilisé ni imprimé ce jour.</div>`;
 
     document.getElementById('comp-body').innerHTML = `
       ${compBandeau(c.has_ecart, nbEcarts)}
@@ -4566,6 +4569,8 @@ async function ouvrirComparaisonOptoplate(id, date){
       <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden">${endoList}</div>
       ${compSectionTitreComp('Films par bobine')}
       <div style="border:1px solid var(--border);border-radius:10px;max-height:170px;overflow-y:auto">${bobineList}</div>
+      ${compSectionTitreComp('PMMA utilisés par type')}
+      <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden">${pmmaList}</div>
       ${c.has_ecart ? `
       <div class="form-group" style="margin-top:16px">
         <label>Justification (obligatoire pour valider malgré l'écart) *</label>
