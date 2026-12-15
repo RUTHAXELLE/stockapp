@@ -2058,6 +2058,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             $_l['peut_sd'] = $cis_ok && $is_gestionnaire && empty($_cmd_v['site_source_id'])
                 && $_cmd_v['statut'] === 'en_attente_livraison' && $_l['statut_ligne'] === 'valide'
                 && (int)$_l['quantite'] > 0 && cis_controle_ligne($_l) === null && !$_l['bobines'];
+            // Dépôt qui reçoit la commande (réappro, transfert) : il ne peut pas la fournir.
+            $_l['depot_interdit'] = cflux_vers_depot($_cmd_v) ? (int)$_cmd_v['site_id'] : 0;
             // Le coordinateur ne voit ni les prix ni le stock central.
             if (!$voir_prix) unset($_l['prix_unitaire'], $_l['stock_central']);
         }
@@ -3994,8 +3996,8 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
 </div>
 <?php endif; ?>
 
-<!-- ═══ MODAL RÉCEPTION (coordinateur ; gestionnaire de stock pour un dépôt) : bon de livraison PDF obligatoire ═══ -->
-<?php if($is_coord || $is_gestionnaire || $est_admin): ?>
+<!-- ═══ MODAL RÉCEPTION (coordinateur ; gestionnaire de stock ou magasinier pour un dépôt) : bon de livraison PDF obligatoire ═══ -->
+<?php if($is_coord || $is_gestionnaire || $est_admin || $is_magasinier): ?>
 <div id="modalReception" style="display:none;position:fixed;inset:0;background:rgba(6,3,58,.55);z-index:1000;align-items:center;justify-content:center">
   <div style="background:white;border-radius:18px;padding:26px;width:720px;max-width:96vw;max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)">
     <h3 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:16px;font-weight:800;color:var(--navy);margin-bottom:12px" id="titleReception">Réceptionner la commande</h3>
@@ -4318,6 +4320,8 @@ let lignesPrep = [], prepCmdId = null, prepCmdNum = '';
 // Cartons de PMMA numérotés scannés, par ligne (index dans lignesPrep).
 let prepCartons = {};
 let prepEquip = {};   // ligne => numéros d'équipements scannés
+// Dépôts pouvant fournir une ligne : tous, sauf celui qui reçoit la commande.
+const depotsLigne = l => depotsPrepData.filter(d => String(d.id) !== String(l.depot_interdit || 0));
 async function ouvrirPreparation(cmdId, num){
   prepCmdId = cmdId; prepCmdNum = num; prepCartons = {};
   document.getElementById('titlePreparation').textContent = `📦 Préparer — ${num}`;
@@ -4362,7 +4366,7 @@ function ouvrirPartage(i){
   // Partie sans dépôt choisi : elle va au dépôt affiché dans « Sort de ».
   if (parts['0'] !== undefined) { const d = String(l.depot_effectif || (depotsPrepData[0]||{}).id); parts[d] = (parts[d]||0) + parts['0']; delete parts['0']; }
   box.innerHTML = `<div style="font-size:12.5px;font-weight:700;color:#0369A1;margin-bottom:8px">D'où sortent les ${l.partage.total} ${escB(l.unite||'')} ?</div>`
-    + depotsPrepData.map(d => {
+    + depotsLigne(l).map(d => {
         const st = l.stocks && (String(d.id) in l.stocks) ? `stock : ${l.stocks[d.id]} ${escB(l.unite||'')}` : '';
         return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
           <label for="part${i}_${d.id}" style="flex:1;font-size:12.5px">${escB(d.nom)} <span style="color:var(--muted)">(${d.type==='magasin'?'magasin':'entrepôt'}${st ? ' · ' + st : ''})</span></label>
@@ -4421,11 +4425,11 @@ function blocPrep(l, i){
   const depSel = l.peut_repartir ? `<div style="display:flex;align-items:center;gap:8px;margin-top:6px">
       <label style="font-size:12px;font-weight:700;color:var(--navy);white-space:nowrap">Sort de *</label>
       <select class="form-control prep-depot" data-idx="${i}" onchange="majPrepLigne(${i})" style="border-radius:8px;font-size:12.5px;padding:4px 8px;height:auto">
-        ${depotsPrepData.map(d => `<option value="${d.id}" ${String(d.id)===String(l.depot_effectif||'')?'selected':''}>${escB(d.nom)} (${d.type==='magasin'?'magasin':'entrepôt'}${d.magasinier?' — magasinier sur place':''})</option>`).join('')}
+        ${depotsLigne(l).map(d => `<option value="${d.id}" ${String(d.id)===String(l.depot_effectif||'')?'selected':''}>${escB(d.nom)} (${d.type==='magasin'?'magasin':'entrepôt'}${d.magasinier?' — magasinier sur place':''})</option>`).join('')}
       </select></div>` : (l.depot_nom ? `<div style="font-size:12px;color:var(--muted);margin-top:3px">Sort de : <strong>${escB(l.depot_nom)}</strong></div>` : '');
   const sd = (l.peut_sd) ? `<button type="button" data-sd-btn="${i}" class="btn btn-sm" style="margin-top:6px;background:#F5F3FF;color:#5B21B6;border:1.5px solid #DDD6FE" onclick="ouvrirSortie(${i})"><i class="ph ph-arrows-left-right" aria-hidden="true"></i> Sortie diverse</button>` : '';
   // Partage entre dépôts (magasin + entrepôt) : la ligne est découpée, une ligne par dépôt.
-  const part = (l.peut_repartir && l.partage && depotsPrepData.length > 1)
+  const part = (l.peut_repartir && l.partage && depotsLigne(l).length > 1)
     ? `${l.partage.n > 1 ? `<div style="font-size:12px;margin-top:4px;color:#0369A1;font-weight:600"><i class="ph ph-split-horizontal" aria-hidden="true"></i> Partagée entre ${l.partage.n} dépôts (${l.partage.total} ${escB(l.unite||'')} au total)</div>` : ''}
        <button type="button" class="btn btn-sm" style="margin-top:6px;margin-right:6px;background:#F0F9FF;color:#0369A1;border:1.5px solid #BAE6FD" onclick="ouvrirPartage(${i})"><i class="ph ph-split-horizontal" aria-hidden="true"></i> ${l.partage.n > 1 ? 'Modifier le partage' : 'Partager entre dépôts'}</button>` : '';
   return `<div style="background:#f8f9fa;border-radius:10px;padding:13px;margin-bottom:8px">
