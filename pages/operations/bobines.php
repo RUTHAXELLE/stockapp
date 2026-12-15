@@ -281,6 +281,37 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
         json_response(true,'Bobine déclarée perdue.',['films_perdus'=>$bob['films_restants']]);
     }
 
+        // ── REMETTRE EN SERVICE une bobine absente, hors inventaire (GSB)
+    if ($action==='remettre_en_service') {
+        if (!$is_gsb || $is_coord) json_response(false,'Réservé au gestionnaire de stock bobines.');
+        require_permission($perm_module_bob,'can_update');
+        if (!bab_actif()) json_response(false,'Fonction indisponible : migration des bobines absentes non jouée.');
+        $id      = (int)($_POST['id'] ?? 0);
+        $site_id = (int)($_POST['site_id'] ?? 0);
+        $qte     = (int)($_POST['quantite'] ?? 0);
+        $motif   = trim($_POST['motif'] ?? '');
+        if (!$site_id) json_response(false,'Choisissez le site.');
+        if ($motif === '') json_response(false,'Le motif est obligatoire (où et comment la bobine a été retrouvée).');
+        db_begin();
+        try {
+            $r = bab_remettre_en_service($id, $site_id, $qte, $motif, (int)$user['id']);
+            db_commit();
+        } catch (Exception $e) {
+            db_rollback();
+            json_response(false, $e->getMessage());
+        }
+        $lib = $r['statut'] === 'en_cours' ? 'en utilisation' : 'en stock';
+        audit_log($user['id'],'UPDATE','operations',$id,"Bobine {$r['numero']} remise en service hors inventaire sur {$r['site_nom']} ($lib, {$r['films']} films"
+            . ($r['films'] !== $r['films_avant'] ? ", {$r['films_avant']} dans l'ERP avant" : '') . ") — $motif");
+        foreach (db_fetch_all("SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
+                               WHERE r.slug='coordinateur_site' AND u.actif=1 AND u.site_id=?", [$site_id]) as $c)
+            db_query("INSERT INTO notifications (user_id,type,titre,message,lien) VALUES (?,?,?,?,?)",
+                [(int)$c['id'],'info','Bobine remise en service',
+                 "La bobine {$r['numero']} a été remise en service sur votre site ($lib, {$r['films']} films) par {$user['prenom']} {$user['nom']}. Motif : $motif",
+                 '/pages/operations/bobines.php']);
+        json_response(true,"Bobine {$r['numero']} remise en service sur {$r['site_nom']} ($lib, {$r['films']} films).");
+    }
+
     // ── DEMANDER UTILISATION (coordinateur → GSB)
     if ($action==='demander_utilisation') {
         if (!$is_coord) json_response(false,'Réservé au coordinateur de site.');
@@ -1197,7 +1228,8 @@ endif;
     <div class="card-header"><h3><i class="ph ph-question" aria-hidden="true"></i> Bobines absentes <span style="font-size:13px;font-weight:400;color:var(--muted)">(<?= count($bobines_absentes) ?>)</span></h3></div>
     <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px;padding:0 16px">
       Déclarées absentes à l'inventaire de leur site, elles attendent à l'entrepôt principal, hors stock disponible.
-      Un site qui en retrouve une l'ajoute à son inventaire. Jamais retrouvée : déclarez-la perdue, et signalez-la à EMUCI si OptoTrace la voit encore.
+      Un site qui en retrouve une l'ajoute à son inventaire ; hors inventaire, le gestionnaire de stock bobines la remet en service sur un site
+      avec la quantité constatée. Jamais retrouvée : déclarez-la perdue, et signalez-la à EMUCI si OptoTrace la voit encore.
     </p>
     <div class="table-wrap">
       <table>
@@ -1218,6 +1250,11 @@ endif;
               <?php if(can($perm_module_bob,'can_update') && !$is_coord): ?>
               <button class="btn btn-sm" style="background:#fff3e0;color:#e65100;border:1px solid #ffcc80"
                       onclick="declararerPerdue(<?= (int)$b['id'] ?>, <?= js_str($b['numero']) ?>)" title="Jamais retrouvée : déclarer perdue"><i class="ph ph-x-circle" aria-hidden="true"></i> Perdue</button>
+              <?php endif; ?>
+              <?php if($is_gsb && !$is_coord && can($perm_module_bob,'can_update')): ?>
+              <button class="btn btn-sm" style="background:#e8f5e9;color:#1b5e20;border:1px solid #a5d6a7"
+                      onclick="ouvrirRemiseService(<?= (int)$b['id'] ?>, <?= js_str($b['numero']) ?>, <?= (int)($b['absente_site_id'] ?? 0) ?>, <?= (int)($b['films_restants'] ?? 0) ?>, <?= (int)($b['qte_initiale'] ?? 0) ?>)"
+                      title="Retrouvée hors inventaire : la remettre en service sur un site"><i class="ph ph-arrow-u-up-left" aria-hidden="true"></i> Remettre en service</button>
               <?php endif; ?>
             </td>
           </tr>
@@ -1377,9 +1414,41 @@ endif;
   </div>
 </div>
 
+<!-- MODAL REMETTRE EN SERVICE (bobine absente, hors inventaire) -->
+<div id="modalRemise" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;align-items:center;justify-content:center">
+  <div style="background:white;border-radius:16px;padding:28px;width:440px;max-width:95vw;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <h3 style="font-family:'Montserrat',sans-serif;font-size:15px;font-weight:800;color:var(--navy)"><i class="ph ph-arrow-u-up-left" aria-hidden="true"></i> Remettre en service — <span id="mRemNum"></span></h3>
+      <button onclick="closeAllModals()" aria-label="Fermer" style="background:none;border:none;font-size:20px;cursor:pointer"><i class="ph ph-x" aria-hidden="true"></i></button>
+    </div>
+    <p style="font-size:12.5px;color:var(--muted);margin:0 0 14px;line-height:1.5">Bobine retrouvée sans inventaire. Elle revient sur le site choisi avec la quantité constatée :
+      pleine, elle passe en stock ; entamée, en utilisation.</p>
+    <input type="hidden" id="mRemId">
+    <div class="form-group" style="margin-bottom:14px">
+      <label for="mRemSite" style="font-size:13px;font-weight:600;display:block;margin-bottom:6px">Site *</label>
+      <select class="form-control" id="mRemSite">
+        <option value="">— Sélectionner —</option>
+        <?php foreach($sites_list as $s): ?><option value="<?= $s['id'] ?>"><?= h($s['nom']) ?></option><?php endforeach; ?>
+      </select>
+    </div>
+    <div class="form-group" style="margin-bottom:14px">
+      <label for="mRemQte" style="font-size:13px;font-weight:600;display:block;margin-bottom:6px">Films constatés * <span id="mRemCap" style="font-weight:400;color:var(--muted)"></span></label>
+      <input type="number" class="form-control" id="mRemQte" min="1" step="1">
+    </div>
+    <div class="form-group" style="margin-bottom:18px">
+      <label for="mRemMotif" style="font-size:13px;font-weight:600;display:block;margin-bottom:6px">Motif *</label>
+      <textarea class="form-control" id="mRemMotif" rows="2" placeholder="Où et comment la bobine a été retrouvée…"></textarea>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn btn-secondary" onclick="closeAllModals()">Annuler</button>
+      <button class="btn btn-primary" id="btnRemise" onclick="saveRemiseService()"><i class="ph ph-check-circle" aria-hidden="true"></i> Remettre en service</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const IS_COORD = <?= $is_coord ? 'true' : 'false' ?>;
-const MODALS = ['modalDetail','modalConso','modalAffecter','modalEcart','modalResoudre','modalQteInit'];
+const MODALS = ['modalDetail','modalConso','modalAffecter','modalEcart','modalResoudre','modalQteInit','modalRemise'];
 function openModal(id){ document.getElementById(id).style.display='flex'; }
 function closeAllModals(){ MODALS.forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display='none'; }); }
 MODALS.forEach(id=>{ const el=document.getElementById(id); if(el) el.addEventListener('click',function(e){if(e.target===this)closeAllModals();}); });
@@ -1450,6 +1519,29 @@ function changerStatut(id, nouveauStatut) {
   ap({action:'changer_statut', id, statut:nouveauStatut, motif}).then(d=>{
     if(d.success){ toast(d.message); setTimeout(()=>location.reload(),800); }
     else alert('Erreur : '+d.message);
+  });
+}
+
+function ouvrirRemiseService(id, numero, siteAbsence, films, capacite) {
+  document.getElementById('mRemId').value = id;
+  document.getElementById('mRemNum').textContent = numero;
+  document.getElementById('mRemSite').value = siteAbsence || '';
+  const q = document.getElementById('mRemQte');
+  q.value = films > 0 ? films : ''; q.max = capacite > 0 ? capacite : '';
+  document.getElementById('mRemCap').textContent = capacite > 0 ? `(capacité ${capacite}, dernière quantité ERP ${films})` : '';
+  document.getElementById('mRemMotif').value = '';
+  openModal('modalRemise');
+}
+function saveRemiseService() {
+  const site = document.getElementById('mRemSite').value, qte = document.getElementById('mRemQte').value, motif = document.getElementById('mRemMotif').value.trim();
+  if (!site) { toast('Choisissez le site.', 'danger'); return; }
+  if (!qte || parseInt(qte) <= 0) { toast('Saisissez la quantité de films constatée.', 'danger'); return; }
+  if (!motif) { toast('Le motif est obligatoire.', 'danger'); document.getElementById('mRemMotif').focus(); return; }
+  const btn = document.getElementById('btnRemise'); btn.disabled = true;
+  ap({action:'remettre_en_service', id:document.getElementById('mRemId').value, site_id:site, quantite:qte, motif}).then(d=>{
+    btn.disabled = false;
+    toast(d.message, d.success ? 'success' : 'danger');
+    if (d.success) { closeAllModals(); setTimeout(()=>location.reload(), 900); }
   });
 }
 

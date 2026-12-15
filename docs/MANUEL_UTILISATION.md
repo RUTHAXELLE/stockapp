@@ -704,7 +704,11 @@ compte de films : initial, utilisés, endommagés, restants.
   livrée avec 499 films au lieu de 500. Seule la quantité initiale change ;
   le stock restant ne bouge pas.
 - L'onglet **Absentes** liste les bobines non retrouvées ; le GSB peut y
-  déclarer la perte.
+  déclarer la perte, ou **remettre en service** une bobine retrouvée sans
+  attendre un inventaire : il choisit le site (par défaut, celui de
+  l'absence), saisit les films constatés et un motif. Pleine, elle passe en
+  stock ; entamée, en utilisation. Le coordinateur du site est prévenu.
+  Refusé si la bobine figure dans un inventaire pas encore validé.
 
 ### 7.5 Les quatre inventaires
 
@@ -759,7 +763,8 @@ un inventaire manquant peut encore être créé, même après sa période.
 validation, elle part à l'entrepôt principal au statut absente, et le GSB
 est prévenu. Une bobine **retrouvée** s'ajoute avec « Ajouter une bobine
 retrouvée » ; à la validation, elle est affectée au site avec la quantité
-comptée. Les bobines épuisées encore vues par OptoTrace sont aussi à
+comptée. Hors inventaire, le GSB peut aussi la remettre en service depuis
+l'onglet Absentes de la page Bobines. Les bobines épuisées encore vues par OptoTrace sont aussi à
 compter.
 
 **Équipements.** Le coordinateur déclare un équipement **trouvé hors

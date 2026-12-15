@@ -17,6 +17,9 @@
 //     selon la règle habituelle (entamée = en utilisation, pleine = en stock).
 //  4. Deux sites qui la comptent présente dans la même campagne : la
 //     seconde validation n'applique pas la ligne et alerte le GSB.
+//  5. Hors inventaire, le gestionnaire de stock bobines peut la remettre en
+//     service sur un site avec la quantité constatée et un motif
+//     (bab_remettre_en_service, page Bobines → onglet Absentes).
 //
 //  Tant que sql/migration_bobines_absentes(_mysql).sql n'est pas passée,
 //  rien de tout cela n'est proposé (bab_actif()).
@@ -170,6 +173,49 @@ function bab_affecter_retrouvee(array $l, array $inv, array $bob, int $nouveau, 
         [(int)$l['bobine_id'], 'transfert', 0, $nouveau, $nouveau,
          "Retrouvée à l'inventaire #{$inv['id']} ($site_nom) — $origine", (int)$inv['id'], $user_id]
     );
+}
+
+/**
+ * Remise en service hors inventaire (gestionnaire de stock bobines) : la
+ * bobine absente revient sur un site avec la quantité de films constatée.
+ * Statut selon la règle de l'inventaire : entamée = en utilisation, pleine =
+ * en stock. Appelant : dans une transaction. → [numero, site_nom, statut, films].
+ */
+function bab_remettre_en_service(int $bobine_id, int $site_id, int $qte, string $motif, int $user_id): array {
+    $bob = db_fetch_one("SELECT b.*, sa.nom AS absente_site_nom FROM op_bobines b LEFT JOIN sites sa ON sa.id = b.absente_site_id
+                          WHERE b.id=? FOR UPDATE OF b", [$bobine_id]);
+    if (!$bob) throw new Exception('Bobine introuvable.');
+    if ($bob['statut'] !== 'absente') throw new Exception("La bobine {$bob['numero']} n'est plus absente.");
+    $site = db_fetch_one("SELECT id, nom, actif FROM sites WHERE id=?", [$site_id]);
+    if (!$site || !(int)$site['actif']) throw new Exception('Site introuvable ou inactif.');
+    $max = (int)$bob['qte_initiale'];
+    if ($qte <= 0) throw new Exception('Saisissez la quantité de films constatée (au moins 1) ; une bobine vide se déclare perdue.');
+    if ($max > 0 && $qte > $max) throw new Exception("La quantité ne peut pas dépasser la capacité de la bobine ($max films).");
+    // Ajoutée à un inventaire pas encore validé : c'est lui qui la remettra en service.
+    $inv = db_fetch_one(
+        "SELECT i.id, s.nom FROM inventaire_details_bobines d
+           JOIN inventaires_bobines i ON i.id = d.inventaire_id
+           LEFT JOIN sites s ON s.id = i.site_id
+          WHERE d.bobine_id = ? AND i.statut <> 'valide' ORDER BY i.id LIMIT 1", [$bobine_id]);
+    if ($inv) throw new Exception("La bobine figure dans l'inventaire en cours de {$inv['nom']} (#{$inv['id']}) : "
+        . "validez cet inventaire ou retirez-la de celui-ci.");
+
+    $avant  = (int)$bob['films_restants'];
+    $statut = ($max > 0 && $qte < $max) ? 'en_cours' : 'en_stock';
+    db_query("UPDATE op_bobines SET site_id=?, statut=?, films_restants=?,
+                     absente_site_id=NULL, absente_le=NULL, absente_inventaire_id=NULL WHERE id=?",
+             [$site_id, $statut, $qte, $bobine_id]);
+    $motif = mb_substr($motif, 0, 200);
+    if ($qte !== $avant)
+        db_query("INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,created_by)
+                  VALUES (?,?,?,?,?,?,?)",
+                 [$bobine_id, 'ajustement_inventaire', $qte - $avant, $avant, $qte,
+                  "Remise en service hors inventaire : quantité constatée — $motif", $user_id]);
+    db_query("INSERT INTO mouvements_bobines (bobine_id,type,quantite,stock_avant,stock_apres,motif,created_by)
+              VALUES (?,?,?,?,?,?,?)",
+             [$bobine_id, 'transfert', 0, $qte, $qte,
+              "Remise en service hors inventaire sur {$site['nom']} (absente de " . ($bob['absente_site_nom'] ?? '—') . ") — $motif", $user_id]);
+    return ['numero' => $bob['numero'], 'site_nom' => $site['nom'], 'statut' => $statut, 'films' => $qte, 'films_avant' => $avant];
 }
 
 /** Bobines absentes (page Bobines, onglet Absentes). */
