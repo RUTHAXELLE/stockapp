@@ -245,10 +245,32 @@ function cflux_est_reappro(array $cmd): bool {
     return !empty($cmd['site_source_id']) && empty($cmd['commande_origine_id']) && cflux_vers_depot($cmd);
 }
 
-/** Qui réceptionne (et apprend que la commande arrive) : les coordinateurs du site, ou les gestionnaires de stock pour un dépôt. */
+/**
+ * Transfert entre dépôts : commande vers un dépôt dont les lignes partent de
+ * l'autre dépôt (entrepôt → magasin ou magasin → entrepôt). Elle suit le
+ * circuit d'une commande servie par un dépôt : préparation au dépôt de
+ * départ (magasinier de l'entrepôt, gestionnaire de stock au magasin),
+ * livreur, accord du N+1 de l'Administration, réception au dépôt d'arrivée.
+ * Seul le réapprovisionnement d'un dépôt crée une commande vers un dépôt
+ * sans site fournisseur.
+ */
+function cflux_est_transfert_depots(array $cmd): bool {
+    return empty($cmd['site_source_id']) && cflux_vers_depot($cmd);
+}
+
+/** Magasinier qui réceptionne au dépôt d'arrivée : celui de l'entrepôt destinataire. */
+function cflux_magasinier_receptionne(array $cmd, array $user): bool {
+    return ($user['role_slug'] ?? '') === CFLUX_ROLE_ENTREPOT && cflux_vers_depot($cmd)
+        && (int)($user['site_id'] ?? 0) === (int)$cmd['site_id'];
+}
+
+/** Qui réceptionne (et apprend que la commande arrive) : les coordinateurs du site ; pour un dépôt, les gestionnaires de stock et le magasinier de l'entrepôt. */
 function cflux_receptionnaires(array $cmd): array {
-    return cflux_vers_depot($cmd) ? array_map('intval', users_fonction(FONCTION_MAGASIN))
-                                  : cis_coordinateurs((int)$cmd['site_id']);
+    if (!cflux_vers_depot($cmd)) return cis_coordinateurs((int)$cmd['site_id']);
+    $ids = array_map('intval', users_fonction(FONCTION_MAGASIN));
+    if (cflux_type_site((int)$cmd['site_id']) === 'entrepot')
+        $ids = array_merge($ids, array_map('intval', array_column(cflux_users_role(CFLUX_ROLE_ENTREPOT, (int)$cmd['site_id']), 'id')));
+    return array_values(array_unique($ids));
 }
 
 /** Prévient le livreur qu'une commande ne lui est plus confiée. */
