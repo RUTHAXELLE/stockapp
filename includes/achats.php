@@ -2221,9 +2221,12 @@ function ach_saisir_bc_lot(int $feb_id, string $lot, string $numero_bc, array $u
 // ── Réception d'une ligne de suivi (J8, Bloc 2) — une transaction. Une
 //    ligne feb_receptions par acte, jamais un écrasement : l'historique de
 //    plusieurs livraisons partielles doit rester lisible.
-function ach_receptionner(int $suivi_id, int $quantite, string $date, ?string $bl, string $observation, array $user): array {
+function ach_receptionner(int $suivi_id, int $quantite, string $date, ?string $bl, string $observation, array $user, array $numeros_serie = []): array {
     $uid = (int)$user['id'];
     if ($quantite <= 0) throw new AchValidationException('La quantité reçue doit être strictement positive.');
+    // N° de série du fournisseur (facultatifs) : un par unité reçue, dans
+    // l'ordre, portés sur les fiches équipement créées (N° série externe).
+    $numeros_serie = array_values(array_filter(array_map(fn($n) => trim((string)$n), $numeros_serie), fn($n) => $n !== ''));
 
     $ligne = db_fetch_one(
         "SELECT fs.*, fl.article_id, fl.designation, fl.type_achat, fl.nomenclature_id,
@@ -2301,6 +2304,22 @@ function ach_receptionner(int $suivi_id, int $quantite, string $date, ?string $b
         // une quantité de 5 donne 5 fiches affectables séparément
         // (Étape 4). Sans rattachement, la ligne reste réceptionnable
         // normalement : c'est le choix retenu, pas un blocage silencieux.
+        if ($numeros_serie && !($ligne['type_achat'] === 'DAI' && $ligne['nomenclature_id']))
+            throw new AchValidationException("Les N° de série ne s'enregistrent que sur une ligne DAI rattachée à une nomenclature : choisissez-la pour créer les fiches équipement.");
+        if ($numeros_serie) {
+            if (count($numeros_serie) !== $quantite)
+                throw new AchValidationException(count($numeros_serie) . " N° de série saisi(s) pour $quantite unité(s) reçue(s) : un par unité, ou aucun.");
+            $vus = [];
+            foreach ($numeros_serie as $ns) {
+                $k = mb_strtolower($ns);
+                if (isset($vus[$k])) throw new AchValidationException("Le N° de série $ns est saisi deux fois.");
+                $vus[$k] = true;
+                $deja = db_fetch_one("SELECT numero_serie_interne FROM equipements
+                                      WHERE actif = 1 AND LOWER(TRIM(numero_serie_origine)) = ? LIMIT 1", [$k]);
+                if ($deja) throw new AchValidationException("Le N° de série $ns est déjà enregistré (équipement {$deja['numero_serie_interne']}). Vérifiez qu'il ne s'agit pas du même matériel.");
+            }
+        }
+
         if ($ligne['type_achat'] === 'DAI' && $ligne['nomenclature_id']) {
             $ligne_quantite = (int)$ligne['ligne_quantite'];
             // Valorisé au montant TOTAL de la ligne divisé par sa quantité
@@ -2320,16 +2339,17 @@ function ach_receptionner(int $suivi_id, int $quantite, string $date, ?string $b
                 $nsi = "DAI-{$ligne['feb_ligne_id']}-" . ($recue + $i);
                 db_query(
                     "INSERT INTO equipements
-                     (numero_serie_interne, numero_chrono, nomenclature_id, categorie, departement_id, feb_ligne_id,
+                     (numero_serie_interne, numero_serie_origine, numero_chrono, nomenclature_id, categorie, departement_id, feb_ligne_id,
                       etat, statut_stock, date_acquisition, prix_achat, duree_amortissement_mois, actif, created_by)
-                     VALUES (?,?,?,?,?,?, 'neuf','en_attente_affectation', ?,?,?, 1, ?)",
-                    [$nsi, $chrono, (int)$ligne['nomenclature_id'], $nomenclature['categorie'] ?? 'informatique',
+                     VALUES (?,?,?,?,?,?,?, 'neuf','en_attente_affectation', ?,?,?, 1, ?)",
+                    [$nsi, $numeros_serie[$i - 1] ?? null, $chrono, (int)$ligne['nomenclature_id'], $nomenclature['categorie'] ?? 'informatique',
                      $ligne['departement_id'] ?: null, (int)$ligne['feb_ligne_id'], $date, $prix_unitaire,
                      $nomenclature['duree_amortissement_mois'] ?? null, $uid]
                 );
             }
             audit_log($uid, 'CREATE', 'equipements', (int)$ligne['feb_ligne_id'],
-                "$quantite exemplaire(s) créé(s) en attente d'affectation — « {$ligne['designation']} » (FEB {$ligne['feb_numero']})");
+                "$quantite exemplaire(s) créé(s) en attente d'affectation — « {$ligne['designation']} » (FEB {$ligne['feb_numero']})"
+                . ($numeros_serie ? ' — N° de série : ' . implode(', ', $numeros_serie) : ''));
         }
 
         audit_log($uid, 'CREATE', 'achats_suivi', $suivi_id,

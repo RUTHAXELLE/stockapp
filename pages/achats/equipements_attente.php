@@ -98,7 +98,7 @@ $where  = ["e.statut_stock = 'en_attente_affectation'"];
 $params = [];
 if ($f_departement) { $where[] = 'e.departement_id = ?'; $params[] = $f_departement; }
 $equipements = $voit_toutes_sections ? db_fetch_all(
-    "SELECT e.id, e.numero_serie_interne, e.prix_achat, e.date_acquisition,
+    "SELECT e.id, e.numero_serie_interne, e.numero_serie_origine, e.prix_achat, e.date_acquisition,
             n.libelle AS nomenclature_libelle, n.categorie,
             e.departement_id, d.label AS departement_label,
             f.numero AS feb_numero, fl.designation AS ligne_designation
@@ -224,13 +224,14 @@ include __DIR__ . '/../../templates/header.php';
   <div style="overflow-x:auto">
   <table data-paginer="25" class="ach-table">
     <thead><tr>
-      <th>N° série (provisoire)</th><th>Nomenclature</th><th>Département</th><th>FEB d'origine</th><th>Valeur</th><th>Date de réception</th>
+      <th>N° série (provisoire)</th><th>N° série fournisseur</th><th>Nomenclature</th><th>Département</th><th>FEB d'origine</th><th>Valeur</th><th>Date de réception</th>
       <?php if ($can_proposer): ?><th>Actions</th><?php endif; ?>
     </tr></thead>
     <tbody>
       <?php foreach ($equipements as $e): ?>
       <tr>
         <td style="font-family:monospace;font-size:12px"><?= h($e['numero_serie_interne']) ?></td>
+        <td style="font-family:monospace;font-size:12px"><?= h($e['numero_serie_origine'] ?: '—') ?></td>
         <td><?= h($e['nomenclature_libelle'] ?: '—') ?></td>
         <td><?= h($e['departement_label'] ?: '—') ?></td>
         <td>

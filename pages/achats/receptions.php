@@ -93,6 +93,7 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $quantite    = (int)($_POST['quantite'] ?? 0);
         $date        = trim($_POST['date_reception'] ?? '') ?: date('Y-m-d');
         $observation = trim($_POST['observation'] ?? '');
+        $numeros_serie = preg_split('/\R/u', (string)($_POST['numeros_serie'] ?? '')) ?: [];
 
         // Un coordinateur ne peut réceptionner que pour son propre site —
         // même filtre que la liste, revérifié côté serveur.
@@ -107,7 +108,7 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $bl_filename = $up['filename'];
 
         try {
-            $res = ach_receptionner($suivi_id, $quantite, $date, $bl_filename, $observation, $user);
+            $res = ach_receptionner($suivi_id, $quantite, $date, $bl_filename, $observation, $user, $numeros_serie);
             $msg = $res['solde']
                 ? "Réception magasin enregistrée — ligne soldée (cumul {$res['cumul']})."
                 : "Réception magasin enregistrée — cumul {$res['cumul']}, reste {$res['ecart']}.";
@@ -463,6 +464,11 @@ include __DIR__ . '/../../templates/header.php';
       <label for="rc-quantite">Quantité reçue cette fois</label>
       <input type="number" id="rc-quantite" min="1" step="1" required>
     </div>
+    <div class="ach-fg" id="rc-series-wrap" style="display:none">
+      <label for="rc-series">N° de série fournisseur <span style="font-weight:400;color:var(--muted)">(facultatif)</span></label>
+      <textarea id="rc-series" rows="4" style="font-family:monospace" placeholder="Un numéro par ligne, dans l'ordre (douchette possible)" oninput="rcCompterSeries()"></textarea>
+      <div class="ach-hint" id="rc-series-compte" style="font-size:11.5px;color:var(--muted);margin-top:4px"></div>
+    </div>
     <div class="ach-fg">
       <label for="rc-date">Date de réception</label>
       <input type="date" id="rc-date">
@@ -562,11 +568,29 @@ function rcOuvrir(l) {
   document.getElementById('rc-feb-ligne-id').value = l.feb_ligne_id || '';
   document.getElementById('rc-nomenclature-wrap').style.display = l.est_dai ? '' : 'none';
   document.getElementById('rc-nomenclature').value = l.nomenclature_id || '';
+  document.getElementById('rc-series').value = '';
+  rcCompterSeries();
   document.getElementById('rc-err').style.display = 'none';
   document.getElementById('rc-modal').classList.add('open');
   setTimeout(() => document.getElementById('rc-quantite').focus(), 80);
 }
 function rcFermer() { document.getElementById('rc-modal').classList.remove('open'); }
+// N° de série fournisseur : seulement quand des fiches équipement seront
+// créées (ligne DAI rattachée à une nomenclature), un par unité reçue.
+function rcSeries() {
+  return document.getElementById('rc-series').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
+function rcCompterSeries() {
+  const dai = document.getElementById('rc-nomenclature-wrap').style.display !== 'none';
+  const avecFiches = dai && document.getElementById('rc-nomenclature').value !== '';
+  document.getElementById('rc-series-wrap').style.display = avecFiches ? '' : 'none';
+  const n = rcSeries().length, q = parseInt(document.getElementById('rc-quantite').value, 10) || 0;
+  const el = document.getElementById('rc-series-compte');
+  el.textContent = n ? `${n} / ${q} numéro(s) saisi(s)` + (n !== q ? ' : un par unité reçue, ou aucun.' : '.') : `Un numéro par unité reçue (${q}), ou aucun : il se complète ensuite dans la fiche équipement.`;
+  el.style.color = n && n !== q ? '#b91c1c' : 'var(--muted)';
+}
+document.getElementById('rc-nomenclature').addEventListener('change', rcCompterSeries);
+document.getElementById('rc-quantite').addEventListener('input', rcCompterSeries);
 document.getElementById('rc-modal').addEventListener('click', e => { if (e.target === e.currentTarget) rcFermer(); });
 
 function rcValider() {
@@ -574,6 +598,9 @@ function rcValider() {
   const quantite = parseInt(document.getElementById('rc-quantite').value, 10);
   if (!quantite || quantite < 1) { err.textContent = 'La quantité reçue doit être strictement positive.'; err.style.display = 'block'; return; }
   if (!document.getElementById('rc-bl').files[0]) { err.textContent = 'Le bon de livraison est obligatoire.'; err.style.display = 'block'; return; }
+  const seriesActives = document.getElementById('rc-series-wrap').style.display !== 'none';
+  const series = seriesActives ? rcSeries() : [];
+  if (series.length && series.length !== quantite) { err.textContent = `${series.length} N° de série saisi(s) pour ${quantite} unité(s) reçue(s) : un par unité, ou aucun.`; err.style.display = 'block'; return; }
 
   // Ligne DAI : le rattachement (ou son retrait) est enregistré avant la
   // réception elle-même, dans un aller séparé — plus simple qu'une
@@ -600,6 +627,7 @@ function rcValider() {
   fd.append('quantite', quantite);
   fd.append('date_reception', document.getElementById('rc-date').value);
   fd.append('observation', document.getElementById('rc-observation').value.trim());
+  fd.append('numeros_serie', series.join('\n'));
   const blFile = document.getElementById('rc-bl').files[0];
   if (blFile) fd.append('bl', blFile);
 
