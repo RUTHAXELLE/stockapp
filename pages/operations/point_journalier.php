@@ -15,6 +15,7 @@ require_once __DIR__ . '/../../includes/optoplate_comparaison.php';
 // Bobines réservées par une commande (inter-site) : plus utilisables ici.
 require_once __DIR__ . '/../../includes/commande_bobines.php';
 require_once __DIR__ . '/../../includes/pmma_cartons.php';
+require_once __DIR__ . '/../../includes/commande_flux.php';
 
 // Comparaison OptoPlate disponible seulement une fois les deux migrations
 // jouées (colonnes de désactivation + justification/écart sur le point).
@@ -284,34 +285,85 @@ function _pj_restaurer_si_deduit(array $point, bool $films_recomptes = false): b
     return true;
 }
 
-// Le coordinateur ne saisit pas de nouveau point tant que la journée
-// précédente n'est pas close : son point 18h soumis, validé par le
-// superviseur, puis son stock validé. On regarde le dernier point 18h d'un
-// jour passé, BROUILLON COMPRIS : le filtre « statut != brouillon » laissait
-// passer un point rejeté puis réenregistré sans être resoumis — il
-// redevient brouillon, le contrôle remontait à la veille déjà validée et
-// débloquait le coordinateur (constaté le 15/10/2026). Les points 9h/13h,
-// qui restent en brouillon par construction, ne comptent pas. Chaque cas a
-// son message : le message « GSB » unique parlait d'écart de stock à un
-// coordinateur dont le point avait été rejeté par le superviseur.
-// Commande livrée au site (photo du BL signé par le livreur) et pas encore
-// réceptionnée : le chef de site la réceptionne avant tout nouveau point, sinon
-// son stock (bobines, rivets, PMMA) reste sans ce qui vient d'arriver. Renvoie
-// la plus ancienne en attente, ou null. Sans la migration
+// Commande que le site peut réceptionner et pas encore réceptionnée : le chef
+// de site la réceptionne avant tout nouveau point, sinon son stock (bobines,
+// rivets, PMMA) reste sans ce qui vient d'arriver. C'est le cas d'une commande
+// livrée au site (photo du BL signé par le livreur), et d'une commande
+// expédiée sans livreur (étape livreur en attente dans les Réglages, ou ancien
+// circuit) : le site la réceptionne directement, comme dans pages/commandes.php
+// (action receptionner). Renvoie la plus ancienne, ou null. Sans la migration
 // commandes_preparation_livreur, le statut livree_site n'existe pas : null.
 function _pj_commande_a_receptionner(int $site_id): ?array {
     if (!$site_id || !db_colonne_existe('commandes', 'livree_at')) return null;
+    $sans_livreur = cflux_livreur_actif() ? "livreur_id IS NULL" : "1=1";
     return db_fetch_one(
-        "SELECT id, numero_commande, livree_at FROM commandes
-          WHERE site_id=? AND statut='livree_site'
-          ORDER BY livree_at, id LIMIT 1",
+        "SELECT id, numero_commande, statut, COALESCE(livree_at, livraison_at) AS arrivee_at FROM commandes
+          WHERE site_id=? AND (statut='livree_site' OR (statut='en_cours_livraison' AND $sans_livreur))
+          ORDER BY COALESCE(livree_at, livraison_at, created_at), id LIMIT 1",
         [$site_id]
     );
 }
 function _pj_msg_reception(array $cmd): string {
-    $quand = $cmd['livree_at'] ? ' le ' . date('d/m/Y à H:i', strtotime($cmd['livree_at'])) : '';
-    return "La commande {$cmd['numero_commande']} a été livrée à votre site$quand et attend votre réception. "
+    $quand = $cmd['arrivee_at'] ? ' le ' . date('d/m/Y à H:i', strtotime($cmd['arrivee_at'])) : '';
+    $etat  = $cmd['statut'] === 'livree_site' ? "a été livrée à votre site$quand" : "a été expédiée à votre site$quand";
+    return "La commande {$cmd['numero_commande']} $etat et attend votre réception. "
          . "Réceptionnez-la dans le menu Commandes avant de faire votre point journalier.";
+}
+
+// Réajustement de bobines demandé par le gestionnaire de stock bobines et
+// pas encore traité par le chef de site : il ajuste d'abord son point avant
+// d'en faire un nouveau. Deux cas :
+//  - demande de correction d'un point (corrections_bobines « en_attente »),
+//    à laquelle il répond dans ce menu ;
+//  - stock du jour réajusté (validations_stock_matin « reajuste ») dont une
+//    bobine réajustée n'a pas encore sa réponse (corrections_bobines
+//    « coord_repond » ou « valide »), dans Validation du stock.
+// Renvoie le plus ancien : ['date' => Y-m-d, 'bobines' => [numéros], 'ou' => 'point'|'validation'], ou null.
+function _pj_reajustement_a_traiter(int $site_id): ?array {
+    if (!$site_id) return null;
+    $corr = db_fetch_all(
+        "SELECT cb.date_point, b.numero FROM corrections_bobines cb
+           JOIN op_bobines b ON b.id = cb.bobine_id
+          WHERE cb.site_id=? AND cb.statut='en_attente'
+          ORDER BY cb.date_point, cb.id",
+        [$site_id]
+    );
+    $trouve = null;
+    if ($corr) {
+        $d = $corr[0]['date_point'];
+        $trouve = ['date' => $d, 'ou' => 'point',
+                   'bobines' => array_values(array_unique(array_column(array_filter($corr, fn($c) => $c['date_point'] === $d), 'numero')))];
+    }
+    foreach (db_fetch_all(
+        "SELECT date_validation, details_ecarts FROM validations_stock_matin
+          WHERE site_id=? AND statut='reajuste' ORDER BY date_validation",
+        [$site_id]) as $v) {
+        if ($trouve && $trouve['date'] <= $v['date_validation']) break;
+        $reaj = array_filter(json_decode($v['details_ecarts'] ?? '[]', true) ?: [],
+                             fn($d) => ($d['decision'] ?? '') === 'reajuste' && !empty($d['bobine_id']));
+        if (!$reaj) continue;
+        $repondues = array_map('intval', array_column(db_fetch_all(
+            "SELECT DISTINCT bobine_id FROM corrections_bobines
+              WHERE site_id=? AND date_point=? AND statut IN ('coord_repond','valide')",
+            [$site_id, $v['date_validation']]), 'bobine_id'));
+        $manque = array_filter($reaj, fn($d) => !in_array((int)$d['bobine_id'], $repondues, true));
+        if ($manque) {
+            $trouve = ['date' => $v['date_validation'], 'ou' => 'validation',
+                       'bobines' => array_values(array_unique(array_map(fn($d) => (string)($d['numero'] ?? ''), $manque)))];
+            break;
+        }
+    }
+    return $trouve;
+}
+function _pj_msg_reajustement(array $r): string {
+    $bob = array_filter($r['bobines']);
+    $sur = $bob ? (count($bob) > 1 ? ' sur les bobines ' : ' sur la bobine ') . implode(', ', $bob) : '';
+    return "Le gestionnaire de stock a demandé un réajustement$sur pour le point du "
+         . date('d/m/Y', strtotime($r['date'])) . ". "
+         . ($r['ou'] === 'point'
+            ? "Répondez à cette demande (Corrections bobines, sur cette page)"
+            : "Indiquez les films corrects dans Validation du stock")
+         . " avant de faire un nouveau point journalier.";
 }
 
 // Éléments du point que le superviseur désigne dans une demande de
@@ -593,6 +645,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             // Commande livrée, pas encore réceptionnée : à faire en premier,
             // le chef de site peut la régler tout de suite.
             if ($cmd_rcp = _pj_commande_a_receptionner($site_id)) json_response(false, _pj_msg_reception($cmd_rcp));
+            // Réajustement de bobines demandé par le gestionnaire de stock :
+            // le chef de site y répond avant de faire un nouveau point.
+            if ($reaj = _pj_reajustement_a_traiter($site_id)) json_response(false, _pj_msg_reajustement($reaj));
             // Journée sans production : aucun stock ne bouge, la validation
             // des bobines par le GSB ne la concerne pas.
             $bloque = $sans_prod ? null : _site_bloque_ecart($site_id, $date_point);
@@ -1169,6 +1224,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if (($point['type_point'] ?? '') !== 'point_18h') json_response(false, 'Seul le point 18h peut être soumis au superviseur.');
         if ($manque = _pj_elements_manquants($point)) json_response(false, _pj_msg_manquants($manque));
         if ($cmd_rcp = _pj_commande_a_receptionner((int)$point['site_id'])) json_response(false, _pj_msg_reception($cmd_rcp));
+        if ($reaj = _pj_reajustement_a_traiter((int)$point['site_id'])) json_response(false, _pj_msg_reajustement($reaj));
         if ($pt_corr = _pj_point_a_corriger((int)$point['site_id'], $point_id)) json_response(false, _pj_msg_point_a_corriger($pt_corr));
         db_query("UPDATE op_points_journaliers SET statut='en_attente_validation' WHERE id=?", [$point_id]);
         // Notifier le superviseur
@@ -1717,6 +1773,9 @@ $cmd_a_receptionner = ($role_slug_pj === 'coordinateur_site' && $user['site_id']
 // Point sous demande de modification, pas encore validé : bandeau dédié
 $pt_a_corriger = ($role_slug_pj === 'coordinateur_site' && $user['site_id'])
     ? _pj_point_a_corriger((int)$user['site_id']) : null;
+// Réajustement de bobines à traiter : bandeau dédié
+$reaj_a_traiter = ($role_slug_pj === 'coordinateur_site' && $user['site_id'])
+    ? _pj_reajustement_a_traiter((int)$user['site_id']) : null;
 
 // Corrections bobines en attente (pour coordinateur seulement)
 $corrections_en_attente = [];
@@ -1931,6 +1990,8 @@ include __DIR__ . '/../../templates/header.php';
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Faites d'abord corriger et valider le point signalé"><i class="ph ph-lock" aria-hidden="true"></i> Point à corriger</button>
   <?php elseif($cmd_a_receptionner && !$stock_bloque): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Réceptionnez d'abord la commande livrée"><i class="ph ph-lock" aria-hidden="true"></i> Commande à réceptionner</button>
+  <?php elseif($reaj_a_traiter && !$stock_bloque): ?>
+  <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed" title="Traitez d'abord le réajustement de bobines demandé"><i class="ph ph-lock" aria-hidden="true"></i> Réajustement à traiter</button>
   <?php elseif($stock_bloque): ?>
   <button class="btn btn-secondary" disabled style="opacity:.5;cursor:not-allowed"><i class="ph ph-lock" aria-hidden="true"></i> Activité bloquée</button>
   <?php if(_pj_sans_prod_ok()): ?>
@@ -1980,7 +2041,19 @@ include __DIR__ . '/../../templates/header.php';
     <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px">Commande à réceptionner avant votre point journalier</div>
     <div style="color:#7C2D12;font-size:13px"><?= h(_pj_msg_reception($cmd_a_receptionner)) ?></div>
   </div>
-  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/commandes.php?statut=livree_site') ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-package" aria-hidden="true"></i> Réceptionner la commande</a>
+  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/commandes.php?statut=livraison') ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-package" aria-hidden="true"></i> Réceptionner la commande</a>
+</div>
+<?php endif; ?>
+<?php if($reaj_a_traiter): ?>
+<div role="alert" style="background:#FFF7ED;border:2px solid #FDBA74;border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+  <span style="font-size:22px;flex-shrink:0;color:#C2410C"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i></span>
+  <div style="flex:1;min-width:220px">
+    <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px">Réajustement de bobines à traiter avant votre point journalier</div>
+    <div style="color:#7C2D12;font-size:13px"><?= h(_pj_msg_reajustement($reaj_a_traiter)) ?></div>
+  </div>
+  <?php if($reaj_a_traiter['ou'] === 'validation'): ?>
+  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/validation_stock_matin.php?date=' . $reaj_a_traiter['date']) ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i> Ajuster le point</a>
+  <?php endif; ?>
 </div>
 <?php endif; ?>
 <?php if($stock_bloque && $stock_bloque_msg): ?>
