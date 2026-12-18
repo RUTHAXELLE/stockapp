@@ -24,6 +24,31 @@ $active_page = 'consommables';
 // Stock central (articles.stock_global) = stock des dépôts : sites de type
 // « magasin » et « entrepôt ». Les commandes internes expédient déjà depuis ces
 // deux types de sites ; les sites terrain ne comptent pas.
+// Une seule fiche par article : son stock est suivi par dépôt (stock_site),
+// une fiche « entrepôt » à côté d'une fiche « magasin » coupe le stock,
+// l'historique et la consommation en deux, et le site commande au hasard
+// l'une ou l'autre. Libellé comparé sans casse ni espaces en trop.
+function _art_cle_libelle(string $lib): string {
+    return mb_strtolower(preg_replace('/\s+/u', ' ', trim($lib)));
+}
+function _art_meme_libelle(string $lib, int $sauf_id = 0): ?array {
+    return db_fetch_one(
+        "SELECT id, code, libelle FROM articles
+          WHERE CAST(LOWER(REGEXP_REPLACE(TRIM(libelle), '[[:space:]]+', ' ')) AS BINARY) = CAST(? AS BINARY) AND id <> ?
+          ORDER BY id LIMIT 1",
+        [_art_cle_libelle($lib), $sauf_id]);
+}
+function _art_msg_doublon(array $a): string {
+    return "L'article « {$a['libelle']} » existe déjà (code {$a['code']}). Une seule fiche par article : "
+         . "son stock est suivi par dépôt. Réceptionnez ou ajustez le stock de cette fiche au dépôt voulu.";
+}
+
+/** Dépôts où une réception fournisseur peut entrer : magasin d'abord, puis entrepôt. */
+function _art_depots_reception(): array {
+    return db_fetch_all("SELECT id, nom, type FROM sites WHERE type IN ('magasin','entrepot') AND actif=1
+                         ORDER BY CASE type WHEN 'magasin' THEN 0 ELSE 1 END, nom");
+}
+
 function _art_est_depot(int $site_id): bool {
     return (bool)db_fetch_value("SELECT COUNT(*) FROM sites WHERE id=? AND type IN ('magasin','entrepot')", [$site_id]);
 }
@@ -151,7 +176,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !is_ajax() && isset($_FILES['fichie
                             $qte_site = (int)$qte_raw;
                         }
 
-                        $existe = (int)db_fetch_value("SELECT COUNT(*) FROM articles WHERE code=?", [$code]) > 0;
+                        $id_code = (int)(db_fetch_value("SELECT id FROM articles WHERE code=?", [$code]) ?? 0);
+                        if ($autre = _art_meme_libelle($lib, $id_code)) {
+                            $erreurs[] = "Ligne $ln : " . _art_msg_doublon($autre)
+                                       . " Reprenez son code ({$autre['code']}) dans le fichier."; continue;
+                        }
+                        $existe = $id_code > 0;
                         if ($existe) {
                             db_query(
                                 "UPDATE articles SET libelle=?,type_article=?,unite=?,description=?,seuil_alerte=?,prix_unitaire=?,famille_id=? WHERE code=?",
@@ -228,6 +258,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if ($famille_id && !db_fetch_value("SELECT id FROM familles_achat WHERE id=?", [$famille_id])) json_response(false, 'Famille introuvable.');
         if (db_fetch_value("SELECT COUNT(*) FROM articles WHERE code=?", [$code]) > 0)
             json_response(false, "Le code $code existe déjà.");
+        if ($autre = _art_meme_libelle($lib)) json_response(false, _art_msg_doublon($autre));
         db_query(
             "INSERT INTO articles (code,libelle,type_article,unite,description,seuil_alerte,prix_unitaire,famille_id)
              VALUES (?,?,?,?,?,?,?,?)",
@@ -256,6 +287,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if ($famille_id && !db_fetch_value("SELECT id FROM familles_achat WHERE id=?", [$famille_id])) json_response(false, 'Famille introuvable.');
         $old = db_fetch_one("SELECT * FROM articles WHERE id=?", [$id]);
         if (!$old) json_response(false, 'Article introuvable.');
+        if ($autre = _art_meme_libelle($lib, $id)) json_response(false, _art_msg_doublon($autre));
         db_query(
             "UPDATE articles SET libelle=?,type_article=?,unite=?,description=?,seuil_alerte=?,prix_unitaire=?,famille_id=? WHERE id=?",
             [$lib, $type, $unite, $desc, $seuil, $prix, $famille_id, $id]
@@ -292,6 +324,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 
         $article = db_fetch_one("SELECT * FROM articles WHERE id=?", [$article_id]);
         if (!$article) json_response(false, 'Article introuvable.');
+        // Dépôt où la marchandise entre physiquement : le magasin par défaut,
+        // ou l'entrepôt quand le fournisseur y livre.
+        $depots_rec = array_column(_art_depots_reception(), null, 'id');
+        $depot_id   = (int)($_POST['depot_id'] ?? 0) ?: (int)(array_key_first($depots_rec) ?? 0);
+        if ($depot_id && !isset($depots_rec[$depot_id])) json_response(false, 'Dépôt de réception invalide.');
+        $depot_nom  = $depot_id ? $depots_rec[$depot_id]['nom'] : '';
 
         db_begin();
         try {
@@ -331,31 +369,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             // Mettre à jour stock global
             db_query("UPDATE articles SET stock_global = stock_global + ?, prix_unitaire = CASE WHEN ? > 0 THEN ? ELSE prix_unitaire END WHERE id=?",
                 [$qte, $prix_unit, $prix_unit, $article_id]);
-            // La marchandise reçue entre physiquement au magasin : sans ce
-            // crédit, le stock central montait mais le site Magasin restait
-            // inchangé, et la Distribution suivante ne trouvait rien à sortir.
-            $magasin_id = (int)(db_fetch_value(
-                "SELECT id FROM sites WHERE type='magasin' AND actif=1 ORDER BY id LIMIT 1") ?? 0);
-            if ($magasin_id) {
+            // La marchandise reçue entre physiquement au dépôt choisi : sans ce
+            // crédit, le stock central montait mais le dépôt restait inchangé,
+            // et la Distribution suivante ne trouvait rien à sortir.
+            if ($depot_id) {
                 db_query("INSERT INTO stock_site (article_id,site_id,quantite) VALUES (?,?,?)
                           ON DUPLICATE KEY UPDATE quantite = quantite + VALUES(quantite)",
-                    [$article_id, $magasin_id, $qte]);
+                    [$article_id, $depot_id, $qte]);
             }
 
             // Enregistrer mouvement
             $new_stock = (int)db_fetch_value("SELECT stock_global FROM articles WHERE id=?", [$article_id]);
             if ((bool)db_fetch_value("SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='mouvements_stock') > 0")) {
                 db_query(
-                    "INSERT INTO mouvements_stock (article_id,type_mouvement,quantite,solde_apres,reference,notes,created_by)
-                     VALUES (?,?,?,?,?,?,?)",
-                    [$article_id, 'reception_fourn', $qte, $new_stock, $fourn.' '.$bon, $notes, $user['id']]
+                    "INSERT INTO mouvements_stock (article_id,site_id,type_mouvement,quantite,solde_apres,reference,notes,created_by)
+                     VALUES (?,?,?,?,?,?,?,?)",
+                    [$article_id, $depot_id ?: null, 'reception_fourn', $qte, $new_stock, $fourn.' '.$bon, $notes, $user['id']]
                 );
             }
 
             audit_log($user['id'], 'CREATE', 'articles', $article_id,
-                "Réception $qte {$article['unite']}(s) de {$article['libelle']} (fournisseur: $fourn)");
+                "Réception $qte {$article['unite']}(s) de {$article['libelle']} au dépôt $depot_nom (fournisseur: $fourn)");
             db_commit();
-            json_response(true, "Réception de $qte {$article['unite']}(s) enregistrée. Stock central : $new_stock.");
+            json_response(true, "Réception de $qte {$article['unite']}(s) enregistrée" . ($depot_nom !== '' ? " au dépôt $depot_nom" : '') . ". Stock central : $new_stock.");
         } catch (Exception $e) {
             db_rollback();
             json_response(false, 'Erreur : ' . $e->getMessage());
@@ -574,6 +610,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         }
     }
 
+    // ── FUSIONNER deux fiches du même article (doublon créé avant le contrôle
+    //    des libellés) : tout ce qui vise la fiche en double passe sur celle
+    //    qu'on garde (stock par dépôt et par site additionné, commandes,
+    //    mouvements, réceptions, distributions, achats), puis la fiche en
+    //    double est supprimée. Administration seulement.
+    if ($action === 'fusionner_article') {
+        if (!in_array($role_slug, ['admin', 'superadmin'], true)) json_response(false, 'Accès refusé.');
+        $src_id   = (int)($_POST['source_id'] ?? 0);
+        $cible_id = (int)($_POST['cible_id']  ?? 0);
+        if (!$src_id || !$cible_id || $src_id === $cible_id) json_response(false, 'Choisissez la fiche à garder, différente de celle-ci.');
+        $src   = db_fetch_one("SELECT * FROM articles WHERE id=?", [$src_id]);
+        $cible = db_fetch_one("SELECT * FROM articles WHERE id=?", [$cible_id]);
+        if (!$src || !$cible) json_response(false, 'Article introuvable.');
+        if ($src['unite'] !== $cible['unite'])
+            json_response(false, "Unités différentes ({$src['unite']} / {$cible['unite']}) : les quantités ne s'additionnent pas. Alignez d'abord l'unité des deux fiches.");
+        db_begin();
+        try {
+            $bilan = [];
+            // Tables à une ligne par article et par site / département : quantités additionnées.
+            foreach (['stock_site' => 'site_id', 'stock_departement' => 'departement_id'] as $t => $k) {
+                if (!db_fetch_value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?", [$t])) continue;
+                $n = 0;
+                foreach (db_fetch_all("SELECT $k AS k, quantite FROM $t WHERE article_id=? FOR UPDATE", [$src_id]) as $r) {
+                    db_query("INSERT INTO $t (article_id,$k,quantite) VALUES (?,?,?)
+                              ON DUPLICATE KEY UPDATE quantite = quantite + VALUES(quantite)",
+                        [$cible_id, (int)$r['k'], (int)$r['quantite']]);
+                    $n++;
+                }
+                db_query("DELETE FROM $t WHERE article_id=?", [$src_id]);
+                if ($n) $bilan[] = "$t:$n";
+            }
+            // Toute autre colonne article_id de la base, plus les anciennes
+            // colonnes consommable_id qui reçoivent un id d'article.
+            $cols = array_map(fn($t) => [$t, 'article_id'], array_column(db_fetch_all(
+                // MySQL renvoie les colonnes d'information_schema en majuscules : alias obligatoire.
+                "SELECT c.table_name AS table_name FROM information_schema.columns c
+                   JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+                  WHERE c.table_schema = DATABASE() AND c.column_name='article_id' AND t.table_type='BASE TABLE'
+                    AND c.table_name NOT IN ('stock_site','stock_departement')"), 'table_name'));
+            foreach (['livraisons_consommables', 'receptions_site'] as $t)
+                if (db_colonne_existe($t, 'consommable_id')) $cols[] = [$t, 'consommable_id'];
+            foreach ($cols as [$t, $c]) {
+                $n = db_query("UPDATE $t SET $c=? WHERE $c=?", [$cible_id, $src_id])->rowCount();
+                if ($n) $bilan[] = "$t:$n";
+            }
+            db_query("UPDATE articles SET stock_global = stock_global + ? WHERE id=?", [(int)$src['stock_global'], $cible_id]);
+            db_query("DELETE FROM articles WHERE id=?", [$src_id]);
+            audit_log($user['id'], 'UPDATE', 'articles', $cible_id,
+                "Fusion de l'article {$src['code']} — {$src['libelle']} (id $src_id) dans {$cible['code']} — {$cible['libelle']}"
+                . ($bilan ? ' : ' . implode(', ', $bilan) : ''), $src);
+            db_commit();
+        } catch (Throwable $e) {
+            db_rollback();
+            json_response(false, 'Fusion annulée, rien n\'a changé : ' . $e->getMessage());
+        }
+        json_response(true, "« {$src['code']} » est fusionné dans « {$cible['code']} » : stock, commandes et historique sont maintenant sur cette fiche.");
+    }
+
     if ($action === 'ajustement') {
         require_permission('consommables', 'can_update');
         $article_id = (int)($_POST['article_id'] ?? 0);
@@ -616,6 +710,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
 // ============================================================
 $is_coord   = $role_slug === 'coordinateur_site';
 $site_force = ($is_coord && $user['site_id']) ? (int)$user['site_id'] : 0;
+$depots_reception = _art_depots_reception();
+// Fusion des doublons (administration) : toutes les fiches, pour choisir celle à garder.
+$peut_fusionner = in_array($role_slug, ['admin', 'superadmin'], true);
+$art_fusion = $peut_fusionner
+    ? array_map(fn($a) => ['id' => (int)$a['id'], 'code' => $a['code'], 'libelle' => $a['libelle'], 'unite' => $a['unite'],
+                           'cle' => _art_cle_libelle($a['libelle'])],
+                db_fetch_all("SELECT id, code, libelle, unite FROM articles ORDER BY libelle, code"))
+    : [];
 
 $search   = trim($_GET['q']       ?? '');
 $f_alerte = (int)($_GET['alerte'] ?? 0);
@@ -970,7 +1072,7 @@ include __DIR__ . '/../templates/header.php';
   <div style="max-width:580px">
     <div class="alert alert-info" style="margin-bottom:20px">
       <i class="ph-duotone ph-arrow-down"></i>
-      <strong>Réception fournisseur</strong> — Enregistrez les livraisons reçues du fournisseur. Le stock central augmente.
+      <strong>Réception fournisseur</strong> — Enregistrez les livraisons reçues du fournisseur, au magasin ou à l'entrepôt. Le stock central augmente.
     </div>
     <div class="card">
       <div class="card-header"><h3><i class="ph-duotone ph-arrow-down"></i> Nouvelle réception</h3></div>
@@ -989,6 +1091,16 @@ include __DIR__ . '/../templates/header.php';
             <?php endforeach; ?>
           </select>
         </div>
+        <?php if(count($depots_reception) > 1): ?>
+        <div class="form-group"><label>Dépôt de réception *</label>
+          <select class="form-control" id="recDepot">
+            <?php foreach($depots_reception as $d): ?>
+            <option value="<?= (int)$d['id'] ?>"><?= h($d['nom']) ?> (<?= $d['type'] === 'magasin' ? 'magasin' : 'entrepôt' ?>)</option>
+            <?php endforeach; ?>
+          </select>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">Le dépôt où le fournisseur livre : la quantité entre dans son stock.</div>
+        </div>
+        <?php endif; ?>
         <div id="recStockInfo" style="display:none;margin-bottom:14px">
           <div style="padding:12px;border-radius:9px;background:var(--tertiary);border:1px solid var(--border);display:flex;align-items:center;gap:12px" id="recStockIndicator">
             <div style="font-size:22px;font-weight:800;color:var(--navy);font-family:'Plus Jakarta Sans',sans-serif" id="recStockVal">0</div>
@@ -1299,6 +1411,7 @@ function resetRec(){
   document.getElementById('recArt')._sync?.();
   document.getElementById('recQte').value=''; document.getElementById('recPrix').value='';
   document.getElementById('recDate').value='<?= date('Y-m-d') ?>';
+  const dep=document.getElementById('recDepot'); if(dep) dep.selectedIndex=0;
   document.getElementById('recAlert').innerHTML=''; document.getElementById('recStockInfo').style.display='none';
 }
 function saveRec(){
@@ -1308,6 +1421,7 @@ function saveRec(){
     document.getElementById('recAlert').innerHTML='<div class="alert alert-danger">Article et quantité obligatoires.</div>'; return;
   }
   ap({action:'reception',article_id:aid,quantite:qte,
+    depot_id:document.getElementById('recDepot')?.value,
     prix_unitaire:document.getElementById('recPrix').value||0,
     date_reception:document.getElementById('recDate').value,
     fournisseur:document.getElementById('recFourn').value,
@@ -1419,7 +1533,42 @@ function viewArticle(id){
         <div><h4 style="font-size:13px;margin-bottom:10px;color:var(--navy)">Stock par site</h4>${sites}<h4 style="font-size:13px;margin:14px 0 10px;color:var(--navy)">Dernières réceptions</h4>${recs}</div>
         <div><h4 style="font-size:13px;margin-bottom:10px;color:var(--navy)">Dernières distributions</h4>${dists}</div>
       </div>
-      ${<?= can('consommables','can_update')?'true':'false' ?>?`<div style="text-align:right;margin-top:16px"><button class="btn btn-secondary btn-sm" onclick="editArticle(${r.id})"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Modifier</button></div>`:''}`;
+      ${<?= can('consommables','can_update')?'true':'false' ?>?`<div style="text-align:right;margin-top:16px"><button class="btn btn-secondary btn-sm" onclick="editArticle(${r.id})"><i class="ph ph-pencil-simple" aria-hidden="true"></i> Modifier</button></div>`:''}
+      ${blocFusion(r)}`;
+  });
+}
+// Fusion d'un doublon (administration) : la fiche ouverte disparaît, tout
+// passe sur la fiche choisie. Une fiche au même libellé est proposée d'office.
+const ART_FUSION = <?= json_encode($art_fusion, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) ?>;
+function blocFusion(r){
+  if(!ART_FUSION.length) return '';
+  const moi = ART_FUSION.find(a => a.id === Number(r.id)); if(!moi) return '';
+  const autres = ART_FUSION.filter(a => a.id !== moi.id && a.unite === moi.unite);
+  if(!autres.length) return '';
+  const meme = autres.filter(a => a.cle === moi.cle);
+  const opt = a => `<option value="${a.id}">[${echapper(a.code)}] ${echapper(a.libelle)}</option>`;
+  const lien = meme.length ? '' : `<div style="text-align:right;margin-top:10px"><button type="button" class="btn btn-sm" style="background:none;border:none;color:var(--muted);font-size:12px;text-decoration:underline;cursor:pointer" onclick="this.parentNode.nextElementSibling.style.display='block';this.parentNode.remove()">Fusionner avec une autre fiche…</button></div>`;
+  return lien + `<div style="margin-top:18px;padding:14px;border:1px solid #FDBA74;background:#FFF7ED;border-radius:10px;${meme.length ? '' : 'display:none'}">
+    <div style="font-weight:800;color:#9A3412;font-size:13.5px;margin-bottom:4px">${meme.length ? 'Doublon : cet article existe aussi sous un autre code' : 'Fusionner avec une autre fiche'}</div>
+    <div style="font-size:12.5px;color:#7C2D12;margin-bottom:10px">La fiche ${echapper(moi.code)} sera supprimée : son stock (par dépôt et par site), ses commandes, mouvements, réceptions et distributions passent sur la fiche gardée.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <label for="fusCible" style="font-size:12.5px;font-weight:700">Garder la fiche</label>
+      <select id="fusCible" class="form-control" style="flex:1;min-width:220px">
+        ${meme.length ? '' : '<option value="">— Choisir —</option>'}${meme.map(opt).join('')}${meme.length ? '<option disabled>──────────</option>' : ''}${autres.filter(a => a.cle !== moi.cle).map(opt).join('')}
+      </select>
+      <button class="btn btn-sm" style="background:#C2410C;color:#fff" onclick="fusionnerArticle(${moi.id})"><i class="ph ph-git-merge" aria-hidden="true"></i> Fusionner</button>
+    </div>
+    <div id="fusAlert" style="margin-top:8px"></div>
+  </div>`;
+}
+function fusionnerArticle(srcId){
+  const sel = document.getElementById('fusCible'); const cible = sel && sel.value;
+  if(!cible){ afficherAlerte('fusAlert', 'Choisissez la fiche à garder.', 'danger'); return; }
+  const src = ART_FUSION.find(a => a.id === srcId), dst = ART_FUSION.find(a => a.id === Number(cible));
+  if(!confirm(`Fusionner [${src.code}] dans [${dst.code}] ?\n\nLa fiche ${src.code} sera supprimée et tout son contenu passera sur ${dst.code}. Cette opération ne peut pas être annulée.`)) return;
+  ap({action:'fusionner_article', source_id:srcId, cible_id:cible}).then(d=>{
+    if(d.success){ toast(d.message,'success'); setTimeout(()=>location.reload(),900); }
+    else afficherAlerte('fusAlert', d.message, 'danger');
   });
 }
 function editArticle(id){
