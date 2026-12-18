@@ -291,19 +291,30 @@ function _pj_restaurer_si_deduit(array $point, bool $films_recomptes = false): b
 // livrée au site (photo du BL signé par le livreur), et d'une commande
 // expédiée sans livreur (étape livreur en attente dans les Réglages, ou ancien
 // circuit) : le site la réceptionne directement, comme dans pages/commandes.php
-// (action receptionner). Renvoie la plus ancienne, ou null. Sans la migration
-// commandes_preparation_livreur, le statut livree_site n'existe pas : null.
+// (action receptionner). Renvoie la plus ancienne, avec dans 'autres' les
+// numéros des suivantes (toutes sont citées au chef de site), ou null. Sans la
+// migration commandes_preparation_livreur, le statut livree_site n'existe pas : null.
 function _pj_commande_a_receptionner(int $site_id): ?array {
     if (!$site_id || !db_colonne_existe('commandes', 'livree_at')) return null;
     $sans_livreur = cflux_livreur_actif() ? "livreur_id IS NULL" : "1=1";
-    return db_fetch_one(
+    $cmds = db_fetch_all(
         "SELECT id, numero_commande, statut, COALESCE(livree_at, livraison_at) AS arrivee_at FROM commandes
           WHERE site_id=? AND (statut='livree_site' OR (statut='en_cours_livraison' AND $sans_livreur))
-          ORDER BY COALESCE(livree_at, livraison_at, created_at), id LIMIT 1",
+          ORDER BY COALESCE(livree_at, livraison_at, created_at), id",
         [$site_id]
     );
+    if (!$cmds) return null;
+    $cmd = $cmds[0];
+    $cmd['autres'] = array_column(array_slice($cmds, 1), 'numero_commande');
+    return $cmd;
 }
 function _pj_msg_reception(array $cmd): string {
+    if (!empty($cmd['autres'])) {
+        $nums = array_merge([$cmd['numero_commande']], $cmd['autres']);
+        $der  = array_pop($nums);
+        return count($nums) + 1 . " commandes attendent votre réception : " . implode(', ', $nums) . " et $der. "
+             . "Réceptionnez-les toutes dans le menu Commandes avant de faire votre point journalier.";
+    }
     $quand = $cmd['arrivee_at'] ? ' le ' . date('d/m/Y à H:i', strtotime($cmd['arrivee_at'])) : '';
     $etat  = $cmd['statut'] === 'livree_site' ? "a été livrée à votre site$quand" : "a été expédiée à votre site$quand";
     return "La commande {$cmd['numero_commande']} $etat et attend votre réception. "
@@ -2038,10 +2049,10 @@ include __DIR__ . '/../../templates/header.php';
 <div role="alert" style="background:#FFF7ED;border:2px solid #FDBA74;border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
   <span style="font-size:22px;flex-shrink:0;color:#C2410C"><i class="ph ph-package" aria-hidden="true"></i></span>
   <div style="flex:1;min-width:220px">
-    <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px">Commande à réceptionner avant votre point journalier</div>
+    <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px"><?= empty($cmd_a_receptionner['autres']) ? 'Commande à réceptionner' : 'Commandes à réceptionner' ?> avant votre point journalier</div>
     <div style="color:#7C2D12;font-size:13px"><?= h(_pj_msg_reception($cmd_a_receptionner)) ?></div>
   </div>
-  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/commandes.php?statut=livraison') ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-package" aria-hidden="true"></i> Réceptionner la commande</a>
+  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/commandes.php?statut=livraison') ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-package" aria-hidden="true"></i> <?= empty($cmd_a_receptionner['autres']) ? 'Réceptionner la commande' : 'Réceptionner les commandes' ?></a>
 </div>
 <?php endif; ?>
 <?php if($reaj_a_traiter): ?>
