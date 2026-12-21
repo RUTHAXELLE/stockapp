@@ -329,27 +329,28 @@ function _pj_msg_reception(array $cmd): string {
 //  - stock du jour réajusté (validations_stock_matin « reajuste ») dont une
 //    bobine réajustée n'a pas encore sa réponse (corrections_bobines
 //    « coord_repond » ou « valide »), dans Validation du stock.
-// Renvoie le plus ancien : ['date' => Y-m-d, 'bobines' => [numéros], 'ou' => 'point'|'validation'], ou null.
+// Renvoie le plus ancien : ['date' => Y-m-d, 'bobines' => [numéros], 'ou' => 'point'|'validation'],
+// avec dans 'autres' les suivants (même forme) : tous sont cités au chef de
+// site, qui ne découvrait sinon le suivant qu'après avoir traité le premier. Ou null.
 function _pj_reajustement_a_traiter(int $site_id): ?array {
     if (!$site_id) return null;
-    $corr = db_fetch_all(
+    $liste = [];
+    $par_date = [];
+    foreach (db_fetch_all(
         "SELECT cb.date_point, b.numero FROM corrections_bobines cb
            JOIN op_bobines b ON b.id = cb.bobine_id
           WHERE cb.site_id=? AND cb.statut='en_attente'
           ORDER BY cb.date_point, cb.id",
-        [$site_id]
-    );
-    $trouve = null;
-    if ($corr) {
-        $d = $corr[0]['date_point'];
-        $trouve = ['date' => $d, 'ou' => 'point',
-                   'bobines' => array_values(array_unique(array_column(array_filter($corr, fn($c) => $c['date_point'] === $d), 'numero')))];
+        [$site_id]) as $c) {
+        $par_date[$c['date_point']][] = (string)$c['numero'];
+    }
+    foreach ($par_date as $d => $nums) {
+        $liste[] = ['date' => $d, 'ou' => 'point', 'bobines' => array_values(array_unique($nums))];
     }
     foreach (db_fetch_all(
         "SELECT date_validation, details_ecarts FROM validations_stock_matin
           WHERE site_id=? AND statut='reajuste' ORDER BY date_validation",
         [$site_id]) as $v) {
-        if ($trouve && $trouve['date'] <= $v['date_validation']) break;
         $reaj = array_filter(json_decode($v['details_ecarts'] ?? '[]', true) ?: [],
                              fn($d) => ($d['decision'] ?? '') === 'reajuste' && !empty($d['bobine_id']));
         if (!$reaj) continue;
@@ -359,22 +360,36 @@ function _pj_reajustement_a_traiter(int $site_id): ?array {
             [$site_id, $v['date_validation']]), 'bobine_id'));
         $manque = array_filter($reaj, fn($d) => !in_array((int)$d['bobine_id'], $repondues, true));
         if ($manque) {
-            $trouve = ['date' => $v['date_validation'], 'ou' => 'validation',
-                       'bobines' => array_values(array_unique(array_map(fn($d) => (string)($d['numero'] ?? ''), $manque)))];
-            break;
+            $liste[] = ['date' => $v['date_validation'], 'ou' => 'validation',
+                        'bobines' => array_values(array_unique(array_map(fn($d) => (string)($d['numero'] ?? ''), $manque)))];
         }
     }
-    return $trouve;
+    if (!$liste) return null;
+    // Plus ancien d'abord ; à date égale, la correction du point avant la validation.
+    usort($liste, fn($x, $y) => [$x['date'], $x['ou'] === 'validation'] <=> [$y['date'], $y['ou'] === 'validation']);
+    $premier = array_shift($liste);
+    $premier['autres'] = $liste;
+    return $premier;
 }
 function _pj_msg_reajustement(array $r): string {
-    $bob = array_filter($r['bobines']);
-    $sur = $bob ? (count($bob) > 1 ? ' sur les bobines ' : ' sur la bobine ') . implode(', ', $bob) : '';
-    return "Le gestionnaire de stock a demandé un réajustement$sur pour le point du "
-         . date('d/m/Y', strtotime($r['date'])) . ". "
-         . ($r['ou'] === 'point'
-            ? "Répondez à cette demande (Corrections bobines, sur cette page)"
-            : "Indiquez les films corrects dans Validation du stock")
-         . " avant de faire un nouveau point journalier.";
+    $sur = function (array $x): string {
+        $bob = array_filter($x['bobines']);
+        return $bob ? (count($bob) > 1 ? ' sur les bobines ' : ' sur la bobine ') . implode(', ', $bob) : '';
+    };
+    $ou = fn(array $x): string => $x['ou'] === 'point'
+        ? 'Corrections bobines, sur cette page' : 'Validation du stock';
+    if (empty($r['autres'])) {
+        return "Le gestionnaire de stock a demandé un réajustement" . $sur($r) . " pour le point du "
+             . date('d/m/Y', strtotime($r['date'])) . ". "
+             . ($r['ou'] === 'point'
+                ? "Répondez à cette demande (Corrections bobines, sur cette page)"
+                : "Indiquez les films corrects dans Validation du stock")
+             . " avant de faire un nouveau point journalier.";
+    }
+    $tous = array_merge([$r], $r['autres']);
+    $parts = array_map(fn($x) => 'point du ' . date('d/m/Y', strtotime($x['date'])) . $sur($x) . ' (' . $ou($x) . ')', $tous);
+    return count($tous) . " réajustements demandés par le gestionnaire de stock attendent votre réponse : "
+         . implode(' ; ', $parts) . ". Traitez-les avant de faire un nouveau point journalier.";
 }
 
 // Éléments du point que le superviseur désigne dans une demande de
@@ -2059,11 +2074,13 @@ include __DIR__ . '/../../templates/header.php';
 <div role="alert" style="background:#FFF7ED;border:2px solid #FDBA74;border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
   <span style="font-size:22px;flex-shrink:0;color:#C2410C"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i></span>
   <div style="flex:1;min-width:220px">
-    <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px">Réajustement de bobines à traiter avant votre point journalier</div>
+    <div style="font-weight:800;color:#9A3412;font-size:14px;margin-bottom:4px"><?= empty($reaj_a_traiter['autres']) ? 'Réajustement de bobines à traiter' : 'Réajustements de bobines à traiter' ?> avant votre point journalier</div>
     <div style="color:#7C2D12;font-size:13px"><?= h(_pj_msg_reajustement($reaj_a_traiter)) ?></div>
   </div>
-  <?php if($reaj_a_traiter['ou'] === 'validation'): ?>
-  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/validation_stock_matin.php?date=' . $reaj_a_traiter['date']) ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i> Ajuster le point</a>
+  <?php // Bouton vers le plus ancien réajustement à traiter dans Validation du stock.
+        $reaj_val = current(array_filter(array_merge([$reaj_a_traiter], $reaj_a_traiter['autres'] ?? []), fn($x) => $x['ou'] === 'validation')); ?>
+  <?php if($reaj_val): ?>
+  <a href="<?= h(rtrim(APP_URL, '/') . '/pages/validation_stock_matin.php?date=' . $reaj_val['date']) ?>" class="btn btn-primary" style="align-self:center"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i> Ajuster le point</a>
   <?php endif; ?>
 </div>
 <?php endif; ?>
