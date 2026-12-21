@@ -663,15 +663,15 @@ $coord_types = db_fetch_all(
   </div>
   <?php else: ?>
   <div class="table-wrap">
-    <table data-paginer="25" class="coord-bob-table" style="width:100%;border-collapse:collapse">
+    <table data-paginer="25" class="coord-bob-table cartes-tel" style="width:100%;border-collapse:collapse">
       <thead><tr>
-        <th>N° Bobine</th>
+        <th data-carte="titre">N° Bobine</th>
         <th>Format</th>
         <th style="text-align:center">Qté livrée</th>
         <th style="text-align:center">Films restants</th>
         <th style="text-align:center">Consommé</th>
-        <th style="text-align:center">Statut</th>
-        <th style="text-align:center">Action</th>
+        <th style="text-align:center" data-carte="badge">Statut</th>
+        <th style="text-align:center" data-carte="actions">Action</th>
       </tr></thead>
       <tbody>
       <?php foreach($bobines as $b):
@@ -877,14 +877,14 @@ endif;
       <span style="font-size:12px;color:var(--muted)">Stock total système : <strong><?= number_format($total_stock) ?> films</strong></span>
     </div>
     <div class="table-wrap" id="bobinesTableWrap">
-      <table data-paginer="25">
+      <table data-paginer="25" class="cartes-tel">
         <thead><tr>
-          <th>Numéro</th><th>Format</th><th>Version</th><th>Site</th>
+          <th data-carte="titre">Numéro</th><th>Format</th><th>Version</th><th>Site</th>
           <th style="text-align:center">Qté livrée</th>
           <th style="text-align:center">Consommé</th>
           <th style="text-align:center">Restants</th>
-          <th>Statut</th>
-          <th style="text-align:center">Actions</th>
+          <th data-carte="badge">Statut</th>
+          <th style="text-align:center" data-carte="actions">Actions</th>
         </tr></thead>
         <tbody>
         <?php if(empty($bobines)): ?>

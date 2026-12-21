@@ -1712,13 +1712,13 @@ $nb_total_bobines = count($coord_reajust_details);
     Tous les sites ont été traités pour le <?= fmt_date($f_date,'d/m/Y') ?>.
   </div>
   <?php else: ?>
-  <table class="vsm-tbl">
+  <table class="vsm-tbl cartes-tel">
     <thead><tr>
-      <th>Site</th>
+      <th data-carte="titre">Site</th>
       <th class="tc">Écarts</th>
-      <th class="tc">Statut</th>
+      <th class="tc" data-carte="badge">Statut</th>
       <th>Commentaire GSB</th>
-      <th class="tc">Actions</th>
+      <th class="tc" data-carte="actions">Actions</th>
     </tr></thead>
     <tbody>
     <?php foreach($sites_non_valides as $s): ?>
@@ -1797,14 +1797,14 @@ $nb_total_bobines = count($coord_reajust_details);
     Aucune validation enregistrée pour le <?= fmt_date($f_date,'d/m/Y') ?>.
   </div>
   <?php else: ?>
-  <table data-paginer="25" class="vsm-tbl">
+  <table data-paginer="25" class="vsm-tbl cartes-tel">
     <thead><tr>
-      <th>Site</th>
+      <th data-carte="titre">Site</th>
       <th class="tc">Date validation</th>
-      <th class="tc">Statut</th>
+      <th class="tc" data-carte="badge">Statut</th>
       <th>Traité par</th>
       <th>Commentaire</th>
-      <th class="tc">Actions</th>
+      <th class="tc" data-carte="actions">Actions</th>
     </tr></thead>
     <tbody>
     <?php foreach($validations_jour as $v):
@@ -1918,14 +1918,14 @@ $nb_total_bobines = count($coord_reajust_details);
     </div>
     <span style="font-size:12px;color:var(--muted)" id="hist-filter-info"></span>
   </div>
-  <table data-paginer="25" class="vsm-tbl" id="hist-table">
+  <table data-paginer="25" class="vsm-tbl cartes-tel" id="hist-table">
     <thead><tr>
-      <th>Site</th>
+      <th data-carte="titre">Site</th>
       <th class="tc">Date validation</th>
-      <th class="tc">Statut</th>
+      <th class="tc" data-carte="badge">Statut</th>
       <th>Traité par</th>
       <th>Commentaire</th>
-      <th class="tc">Détails</th>
+      <th class="tc" data-carte="actions">Détails</th>
     </tr></thead>
     <tbody id="hist-tbody">
     <?php foreach($historique_validations as $v):

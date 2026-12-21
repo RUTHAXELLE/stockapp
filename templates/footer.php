@@ -213,6 +213,36 @@ function liveRefresh(opts) {
   }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class'] });
 })();
 
+// ===== LISTES EN CARTES SUR TÉLÉPHONE (table.cartes-tel, cf. header.php) =====
+// Recopie sur chaque cellule le libellé de sa colonne (data-label) et le rôle
+// posé sur le <th> (data-carte). Relancé quand la liste change (filtres,
+// actualisation automatique, pagination).
+(function () {
+  function etiqueter(t) {
+    const ths = t.tHead ? Array.from(t.tHead.rows[0] ? t.tHead.rows[0].cells : []) : [];
+    if (!ths.length) return;
+    Array.from(t.tBodies).forEach(tb => Array.from(tb.rows).forEach(tr => {
+      let col = 0;
+      Array.from(tr.cells).forEach(td => {
+        const th = ths[col];
+        if (th && td.colSpan === 1) {
+          const lib = th.textContent.replace(/\s+/g, ' ').trim();
+          if (td.dataset.label !== lib) td.dataset.label = lib;
+          const role = th.dataset.carte || '';
+          if (role && td.dataset.carte !== role) td.dataset.carte = role;
+        }
+        col += td.colSpan || 1;
+      });
+    }));
+  }
+  const tout = () => document.querySelectorAll('table.cartes-tel').forEach(etiqueter);
+  let prevu = null;
+  const planifier = () => { clearTimeout(prevu); prevu = setTimeout(tout, 0); };
+  document.addEventListener('DOMContentLoaded', tout);
+  new MutationObserver(muts => { if (muts.some(m => m.type === 'childList')) planifier(); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+})();
+
 // ===== ACTUALISATION AUTOMATIQUE DES ZONES [data-live] =====
 // Une page marque ses zones vivantes (indicateurs, liste) avec data-live et
 // un id. Toutes les 30 s, et dès qu'une notification arrive ou qu'on revient

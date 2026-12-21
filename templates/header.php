@@ -609,6 +609,42 @@ $unread = count($notifs);
       .page-content .form-control, .page-content select, .page-content input:not([type=checkbox]):not([type=radio]) { max-width: 100%; }
     }
     @media (max-width: 768px) and (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+    /* ===== LISTES EN CARTES SUR TÉLÉPHONE =====
+       <table class="cartes-tel"> : sous 768px, chaque ligne devient une carte
+       (libellé de colonne à gauche, valeur à droite) au lieu d'un tableau à
+       faire défiler de côté. Rôle d'une colonne, posé sur son <th> par
+       data-carte : « titre » (en haut à gauche), « badge » (en haut à droite),
+       « actions » (boutons en bas), « cache » (masquée). Les libellés sont
+       recopiés des <th> par templates/footer.php (data-label). */
+    @media (max-width: 768px) {
+      table.cartes-tel, table.cartes-tel > tbody { display: block; width: 100%; min-width: 0 !important; }
+      table.cartes-tel > thead { display: none; }
+      .table-wrap:has(> table.cartes-tel) { overflow: visible !important; max-height: none !important; padding: 10px; }
+      table.cartes-tel > tbody > tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px;
+        background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px;
+        padding: 12px 14px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(15,23,42,.05); }
+      table.cartes-tel > tbody > tr.pg-hors-page { display: none; }
+      table.cartes-tel > tbody > tr > td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+        grid-column: 1 / -1; padding: 0 !important; border: none !important; text-align: right !important;
+        background: none !important; min-width: 0; overflow-wrap: anywhere; }
+      table.cartes-tel > tbody > tr > td::before { content: attr(data-label); flex-shrink: 0; text-align: left;
+        font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .3px; color: var(--muted); }
+      table.cartes-tel > tbody > tr > td:empty, table.cartes-tel > tbody > tr > td[data-carte="cache"] { display: none; }
+      table.cartes-tel > tbody > tr > td[data-carte="titre"] { grid-column: 1; grid-row: 1; display: block; text-align: left !important; font-weight: 700; font-size: 14px; }
+      table.cartes-tel > tbody > tr > td[data-carte="badge"] { grid-column: 2; grid-row: 1; display: block; text-align: right !important; max-width: 52vw; }
+      table.cartes-tel > tbody > tr > td[data-carte="actions"] { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px;
+        margin-top: 6px; padding-top: 10px !important; border-top: 1px solid var(--border) !important; }
+      table.cartes-tel > tbody > tr > td[data-carte="actions"] > * { margin: 0 !important; }
+      table.cartes-tel > tbody > tr > td[data-carte="actions"] > div { justify-content: flex-start !important; flex-wrap: wrap; }
+      table.cartes-tel > tbody > tr > td[data-carte="titre"]::before,
+      table.cartes-tel > tbody > tr > td[data-carte="badge"]::before,
+      table.cartes-tel > tbody > tr > td[data-carte="actions"]::before,
+      table.cartes-tel > tbody > tr > td[colspan]::before { content: none; }
+      table.cartes-tel > tbody > tr > td[colspan] { display: block; text-align: center !important; }
+      /* Ligne de total ou message : pas de cadre de carte. */
+      table.cartes-tel > tbody > tr:has(> td[colspan]:only-child) { display: block; background: none; border: none; box-shadow: none; padding: 8px 0; }
+    }
+    [data-theme="dark"] table.cartes-tel > tbody > tr { --card: #1E293B; }
   </style>
   <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js"></script>
 

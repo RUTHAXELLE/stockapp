@@ -3553,13 +3553,13 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
     <h3><i class="ph-duotone ph-shopping-cart"></i> Commandes <span style="font-size:12px;font-weight:400;color:var(--muted)">(<?= count($commandes) ?>)</span></h3>
   </div>
   <div class="table-wrap">
-    <table data-lignes-visibles="4" data-remplir-ecran="24">
+    <table class="cartes-tel" data-lignes-visibles="4" data-remplir-ecran="24">
       <thead><tr>
-        <th>N° Commande</th><th>Site</th><th>Date</th>
+        <th data-carte="titre">N° Commande</th><th>Site</th><th>Date</th>
         <th style="text-align:center">Articles</th>
         <?php if($voir_prix): ?><th style="text-align:right">Total HT</th><?php endif; ?>
-        <th>Statut</th><th>Agent</th>
-        <th style="text-align:center">Actions</th>
+        <th data-carte="badge">Statut</th><th>Agent</th>
+        <th style="text-align:center" data-carte="actions">Actions</th>
       </tr></thead>
       <tbody>
       <?php if(empty($commandes)): ?>
