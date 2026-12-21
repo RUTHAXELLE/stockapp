@@ -619,14 +619,15 @@ $unread = count($notifs);
     @media (max-width: 768px) {
       table.cartes-tel, table.cartes-tel > tbody { display: block; width: 100%; min-width: 0 !important; }
       table.cartes-tel > thead { display: none; }
-      .table-wrap:has(> table.cartes-tel) { overflow: visible !important; max-height: none !important; padding: 10px; }
+      .page-content :has(> table.cartes-tel) { overflow: visible !important; max-height: none !important; }
+      .table-wrap:has(> table.cartes-tel) { padding: 10px; }
       table.cartes-tel > tbody > tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px;
         background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px;
         padding: 12px 14px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(15,23,42,.05); }
       table.cartes-tel > tbody > tr.pg-hors-page { display: none; }
       table.cartes-tel > tbody > tr > td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
         grid-column: 1 / -1; padding: 0 !important; border: none !important; text-align: right !important;
-        background: none !important; min-width: 0; overflow-wrap: anywhere; }
+        background: none !important; min-width: 0; overflow-wrap: anywhere; position: static !important; box-shadow: none !important; }
       table.cartes-tel > tbody > tr > td::before { content: attr(data-label); flex-shrink: 0; text-align: left;
         font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .3px; color: var(--muted); }
       table.cartes-tel > tbody > tr > td:empty, table.cartes-tel > tbody > tr > td[data-carte="cache"] { display: none; }

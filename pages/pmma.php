@@ -1087,9 +1087,9 @@ include __DIR__ . '/../templates/header.php';
   <div style="text-align:center;padding:30px;color:var(--muted)">Aucune donnée de stock disponible.</div>
   <?php else: ?>
   <div class="table-wrap">
-    <table class="pmma-matrix">
+    <table class="pmma-matrix cartes-tel">
       <thead><tr>
-        <th>Site</th>
+        <th data-carte="titre">Site</th>
         <?php foreach ($pmma_types as $t): $_num = (bool)array_filter($pmc_stock, fn($par) => isset($par[$t])); ?><th><?= h($t) ?> <span style="font-weight:400;color:var(--muted)">(carton de <?= $type_capacites[$t] ?? capacite_carton_pmma($t) ?><?= $_num ? ' + numérotés' : '' ?>)</span></th><?php endforeach; ?>
         <th>Total <span style="font-weight:400;color:var(--muted)">(unités)</span></th>
       </tr></thead>
@@ -1132,11 +1132,11 @@ include __DIR__ . '/../templates/header.php';
     </h3>
   </div>
   <div class="table-wrap">
-    <table data-paginer="25">
+    <table data-paginer="25" class="cartes-tel">
       <thead><tr>
-        <th>Date</th>
+        <th data-carte="titre">Date</th>
         <?php if (!$site_force): ?><th>Site</th><?php endif; ?>
-        <th>Type PMMA</th>
+        <th data-carte="badge">Type PMMA</th>
         <th style="text-align:center">Utilisés</th>
         <th style="text-align:center">Endommagés</th>
         <th style="text-align:center">Non conformes</th>
@@ -1198,8 +1198,8 @@ include __DIR__ . '/../templates/header.php';
   <div class="card" style="margin-bottom:16px">
     <div class="card-header"><h3><i class="ph-duotone ph-map-pin" style="vertical-align:middle"></i> Cartons par site</h3></div>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>Site</th><th>Type</th><th style="text-align:right">Scellés</th><th style="text-align:right">En utilisation</th>
+      <table class="cartes-tel">
+        <thead><tr><th data-carte="titre">Site</th><th data-carte="badge">Type</th><th style="text-align:right">Scellés</th><th style="text-align:right">En utilisation</th>
           <th style="text-align:right">Cartons sans numéro</th><th style="text-align:right">En transit</th><th style="text-align:right">Épuisés</th></tr></thead>
         <tbody>
         <?php foreach ($cartons_synthese as $g):
@@ -1266,8 +1266,8 @@ include __DIR__ . '/../templates/header.php';
     </div>
     <?php else: ?>
     <div class="table-wrap">
-      <table data-paginer="25">
-        <thead><tr><th>N° de carton</th><th>Type</th><th style="text-align:right">Reste</th><th>Fournisseur</th><th>Entrée</th><th>Site</th><th>Statut</th><th></th></tr></thead>
+      <table data-paginer="25" class="cartes-tel">
+        <thead><tr><th data-carte="titre">N° de carton</th><th>Type</th><th style="text-align:right">Reste</th><th>Fournisseur</th><th>Entrée</th><th>Site</th><th data-carte="badge">Statut</th><th data-carte="actions"></th></tr></thead>
         <tbody>
         <?php foreach ($cartons as $k):
             $st_col = ['en_stock' => ['#DCFCE7','#166534'], 'en_transit' => ['#DBEAFE','#1E40AF'], 'non_recu' => ['#FEF3C7','#92400E'],
@@ -1305,8 +1305,8 @@ include __DIR__ . '/../templates/header.php';
   <div class="card">
     <div class="card-header"><h3><i class="ph-duotone ph-buildings" style="vertical-align:middle"></i> Fournisseurs (préfixe des numéros)</h3></div>
     <div style="padding:14px 18px">
-      <table style="max-width:640px">
-        <thead><tr><th>Préfixe</th><th>Fournisseur</th><th style="text-align:right">Cartons</th><th>État</th><?php if ($can_saisie): ?><th></th><?php endif; ?></tr></thead>
+      <table style="max-width:640px" class="cartes-tel">
+        <thead><tr><th data-carte="titre">Préfixe</th><th>Fournisseur</th><th style="text-align:right">Cartons</th><th data-carte="badge">État</th><?php if ($can_saisie): ?><th data-carte="actions"></th><?php endif; ?></tr></thead>
         <tbody>
         <?php foreach ($pmc_fourn as $f): ?>
           <tr>

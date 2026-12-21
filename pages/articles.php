@@ -941,9 +941,9 @@ include __DIR__ . '/../templates/header.php';
     <div class="card-header"><h3><i class="ph-duotone ph-note"></i> Saisie libre (hors référentiel)</h3></div>
     <div class="card-body" style="padding:0">
       <div style="overflow-x:auto">
-      <table class="ach-table" style="width:100%;border-collapse:collapse;font-size:13px">
+      <table class="ach-table cartes-tel" style="width:100%;border-collapse:collapse;font-size:13px">
         <thead><tr>
-          <th style="background:#f8fafc;color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;padding:10px 14px;text-align:left;border-bottom:1px solid var(--border)">FEB</th>
+          <th data-carte="titre" style="background:#f8fafc;color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;padding:10px 14px;text-align:left;border-bottom:1px solid var(--border)">FEB</th>
           <th style="background:#f8fafc;color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;padding:10px 14px;text-align:left;border-bottom:1px solid var(--border)">Désignation</th>
           <th style="background:#f8fafc;color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;padding:10px 14px;text-align:left;border-bottom:1px solid var(--border)">Site</th>
           <th style="background:#f8fafc;color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;padding:10px 14px;text-align:left;border-bottom:1px solid var(--border)">Quantité</th>
@@ -1118,9 +1118,9 @@ include __DIR__ . '/../templates/header.php';
       <h3><i class="ph-duotone ph-list"></i> Historique mouvements (80 derniers)</h3>
     </div>
     <div class="table-wrap">
-      <table data-paginer="25">
+      <table data-paginer="25" class="cartes-tel">
         <thead><tr>
-          <th>Date</th><th>Type</th><th>Article</th>
+          <th data-carte="titre">Date</th><th data-carte="badge">Type</th><th>Article</th>
           <th style="text-align:right">Quantité</th>
           <th>Référence / Site</th><th>Agent</th>
         </tr></thead>
