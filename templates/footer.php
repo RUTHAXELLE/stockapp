@@ -235,7 +235,39 @@ function liveRefresh(opts) {
       });
     }));
   }
-  const tout = () => document.querySelectorAll('table.cartes-tel').forEach(etiqueter);
+  // Mode automatique : tout tableau de la page d'au moins 4 colonnes passe en
+  // cartes sur téléphone. Exclus : data-tel="tableau" (tableau à garder tel
+  // quel), en-tête sur plusieurs lignes, cellules fusionnées en hauteur,
+  // tableau dans un tableau. Si la page n'a posé aucun rôle, ils sont déduits
+  // des intitulés : 1re colonne nommée = titre, « Statut » ou « État » =
+  // badge, « Action(s) » ou dernière colonne sans intitulé = boutons.
+  // Tableau d'une page sans données : ses lignes arrivent peut-être plus tard
+  // (AJAX), d'où la relance à chaque changement de la page.
+  function auto(t) {
+    if (t.classList.contains('cartes-tel') || t.dataset.tel) return;
+    t.dataset.tel = 'vu';
+    if (!t.tHead || t.tHead.rows.length !== 1 || t.parentElement.closest('table')) return;
+    const ths = Array.from(t.tHead.rows[0].cells);
+    if (ths.reduce((n, th) => n + (th.colSpan || 1), 0) < 4 || t.querySelector('[rowspan]')) return;
+    if (!ths.some(th => th.dataset.carte)) {
+      const txt = th => th.textContent.replace(/\s+/g, ' ').trim();
+      const titre = ths.find(th => txt(th));
+      if (titre) titre.dataset.carte = 'titre';
+      const badge = ths.find(th => th !== titre && /^(statut|état)$/i.test(txt(th)));
+      if (badge) badge.dataset.carte = 'badge';
+      // Colonne de boutons seulement si ses cellules en contiennent : une
+      // colonne « Actions » peut aussi être un nombre (journal d'activité).
+      ths.forEach((th, i) => {
+        if (th === titre || !(/^actions?$/i.test(txt(th)) || (i === ths.length - 1 && !txt(th)))) return;
+        if (t.querySelector(':scope > tbody > tr > td:nth-child(' + (i + 1) + ') :is(button, a, form, select)')) th.dataset.carte = 'actions';
+      });
+    }
+    t.classList.add('cartes-tel');
+  }
+  const tout = () => {
+    document.querySelectorAll('.page-content table').forEach(auto);
+    document.querySelectorAll('table.cartes-tel').forEach(etiqueter);
+  };
   let prevu = null;
   const planifier = () => { clearTimeout(prevu); prevu = setTimeout(tout, 0); };
   document.addEventListener('DOMContentLoaded', tout);

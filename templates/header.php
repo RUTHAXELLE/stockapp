@@ -615,37 +615,38 @@ $unread = count($notifs);
        faire défiler de côté. Rôle d'une colonne, posé sur son <th> par
        data-carte : « titre » (en haut à gauche), « badge » (en haut à droite),
        « actions » (boutons en bas), « cache » (masquée). Les libellés sont
-       recopiés des <th> par templates/footer.php (data-label). */
+       recopiés des <th> par templates/footer.php (data-label), qui met aussi
+       en cartes, d'office, tout tableau de 4 colonnes ou plus (voir là-bas). */
     @media (max-width: 768px) {
-      table.cartes-tel, table.cartes-tel > tbody { display: block; width: 100%; min-width: 0 !important; }
+      table.cartes-tel, table.cartes-tel > tbody, table.cartes-tel > tfoot { display: block; width: 100%; min-width: 0 !important; }
       table.cartes-tel > thead { display: none; }
       .page-content :has(> table.cartes-tel) { overflow: visible !important; max-height: none !important; }
       .table-wrap:has(> table.cartes-tel) { padding: 10px; }
-      table.cartes-tel > tbody > tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px;
+      table.cartes-tel > :is(tbody,tfoot) > tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px;
         background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px;
         padding: 12px 14px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(15,23,42,.05); }
-      table.cartes-tel > tbody > tr.pg-hors-page { display: none; }
-      table.cartes-tel > tbody > tr > td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      table.cartes-tel > :is(tbody,tfoot) > tr.pg-hors-page { display: none; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
         grid-column: 1 / -1; padding: 0 !important; border: none !important; text-align: right !important;
         background: none !important; min-width: 0; overflow-wrap: anywhere; position: static !important; box-shadow: none !important; }
-      table.cartes-tel > tbody > tr > td::before { content: attr(data-label); flex-shrink: 0; text-align: left;
+      table.cartes-tel > :is(tbody,tfoot) > tr > td::before { content: attr(data-label); flex-shrink: 0; text-align: left;
         font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .3px; color: var(--muted); }
-      table.cartes-tel > tbody > tr > td:empty, table.cartes-tel > tbody > tr > td[data-carte="cache"] { display: none; }
-      table.cartes-tel > tbody > tr > td[data-carte="titre"] { grid-column: 1; grid-row: 1; display: block; text-align: left !important; font-weight: 700; font-size: 14px; }
-      table.cartes-tel > tbody > tr > td[data-carte="badge"] { grid-column: 2; grid-row: 1; display: block; text-align: right !important; max-width: 52vw; }
-      table.cartes-tel > tbody > tr > td[data-carte="actions"] { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px;
+      table.cartes-tel > :is(tbody,tfoot) > tr > td:empty, table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="cache"] { display: none; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="titre"] { grid-column: 1; grid-row: 1; display: block; text-align: left !important; font-weight: 700; font-size: 14px; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="badge"] { grid-column: 2; grid-row: 1; display: block; text-align: right !important; max-width: 52vw; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="actions"] { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px;
         margin-top: 6px; padding-top: 10px !important; border-top: 1px solid var(--border) !important; }
-      table.cartes-tel > tbody > tr > td[data-carte="actions"] > * { margin: 0 !important; }
-      table.cartes-tel > tbody > tr > td[data-carte="actions"] > div { justify-content: flex-start !important; flex-wrap: wrap; }
-      table.cartes-tel > tbody > tr > td[data-carte="titre"]::before,
-      table.cartes-tel > tbody > tr > td[data-carte="badge"]::before,
-      table.cartes-tel > tbody > tr > td[data-carte="actions"]::before,
-      table.cartes-tel > tbody > tr > td[colspan]::before { content: none; }
-      table.cartes-tel > tbody > tr > td[colspan] { display: block; text-align: center !important; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="actions"] > * { margin: 0 !important; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="actions"] > div { justify-content: flex-start !important; flex-wrap: wrap; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="titre"]::before,
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="badge"]::before,
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[data-carte="actions"]::before,
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[colspan]::before { content: none; }
+      table.cartes-tel > :is(tbody,tfoot) > tr > td[colspan] { display: block; text-align: center !important; }
       /* Ligne de total ou message : pas de cadre de carte. */
-      table.cartes-tel > tbody > tr:has(> td[colspan]:only-child) { display: block; background: none; border: none; box-shadow: none; padding: 8px 0; }
+      table.cartes-tel > :is(tbody,tfoot) > tr:has(> td[colspan]:only-child) { display: block; background: none; border: none; box-shadow: none; padding: 8px 0; }
     }
-    [data-theme="dark"] table.cartes-tel > tbody > tr { --card: #1E293B; }
+    [data-theme="dark"] table.cartes-tel > :is(tbody,tfoot) > tr { --card: #1E293B; }
   </style>
   <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js"></script>
 

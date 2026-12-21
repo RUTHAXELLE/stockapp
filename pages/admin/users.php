@@ -293,15 +293,15 @@ $role_palette = ['#1B75BC','#E67E22','#27AE60','#8E44AD','#C0392B','#16A085','#B
   <div class="table-wrap">
     <table>
       <thead><tr>
-        <th style="width:44px"></th>
-        <th>Nom complet</th>
+        <th style="width:44px" data-carte="cache"></th>
+        <th data-carte="titre">Nom complet</th>
         <th>Email</th>
         <th>Rôle</th>
         <th>Site principal</th>
         <th style="text-align:center">Actions</th>
-        <th style="text-align:center">Statut</th>
+        <th style="text-align:center" data-carte="badge">Statut</th>
         <th>Dernière connexion</th>
-        <th>Actions</th>
+        <th data-carte="actions">Actions</th>
       </tr></thead>
       <tbody>
       <?php if(empty($rows)): ?>

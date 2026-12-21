@@ -769,6 +769,20 @@ include __DIR__ . '/../templates/header.php';
 .td-total .cell-films{color:#6b9fd4}
 .total-row .td-total .cell-nb{color:#7dc4f5}
 .total-row .td-total .cell-films{color:rgba(125,196,245,.5)}
+/* Téléphone : une carte par site (cartes-tel, cf. header.php) ; une ligne
+   par type présent, le nombre de bobines et les films côte à côte. */
+@media(max-width:768px){
+  .vue-table.cartes-tel td:has(> .cell-empty){display:none !important}
+  .vue-table.cartes-tel td{justify-content:flex-end !important;align-items:baseline !important;gap:8px !important;flex-wrap:wrap}
+  .vue-table.cartes-tel td::before{margin-right:auto}
+  .vue-table.cartes-tel td.site-name{font-size:14px}
+  .vue-table.cartes-tel .cell-nb,.vue-table.cartes-tel .td-total .cell-nb{font-size:15px}
+  .vue-table.cartes-tel .cell-films{margin-top:0}
+  .vue-table.cartes-tel td.td-total{margin-top:4px;padding-top:8px !important;border-top:1px solid var(--border) !important}
+  .vue-table.cartes-tel tr.sans-site-row{background:#fffbeb}
+  .vue-table.cartes-tel tr.total-row{background:var(--navy,#06033A);color:#fff}
+  .vue-table.cartes-tel tr.total-row td::before{color:rgba(255,255,255,.6)}
+}
 /* KPI */
 .kpi-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;margin-bottom:24px}
 .kpi{
@@ -880,11 +894,11 @@ include __DIR__ . '/../templates/header.php';
 </div>
 <?php else: ?>
 <div class="overflow-wrap">
-<table class="vue-table">
+<table class="vue-table cartes-tel">
   <thead>
     <!-- Ligne 1 : types de bobine -->
     <tr class="row-types">
-      <th class="th-site" rowspan="2">Site</th>
+      <th class="th-site" rowspan="2" data-carte="titre">Site</th>
       <?php foreach ($types as $t): ?>
       <th class="th-type"><span class="type-label"><?= h($t) ?></span></th>
       <?php endforeach; ?>

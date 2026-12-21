@@ -644,6 +644,8 @@ include __DIR__ . '/../templates/header.php';
 .sim-grid{display:grid;grid-template-columns:330px minmax(0,1fr);gap:22px;align-items:start}
 @media(max-width:980px){.sim-grid{grid-template-columns:minmax(0,1fr)}}
 .sim-form{background:white;border:1px solid var(--border);border-radius:14px;padding:20px;position:sticky;top:88px}
+/* Une seule colonne : le formulaire ne reste plus collé par-dessus les résultats. */
+@media(max-width:980px){.sim-form{position:static}}
 .sim-form h3{font-family:'Plus Jakarta Sans',sans-serif;font-size:14.5px;font-weight:800;color:var(--navy);margin:0 0 4px}
 .sim-form .hint{font-size:12px;color:var(--muted);margin:0 0 16px;line-height:1.5}
 .sim-sec{font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:700;letter-spacing:.09em;
