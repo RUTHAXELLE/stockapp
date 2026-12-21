@@ -112,7 +112,7 @@ foreach ($sr_actifs as $sr) $sr_map[$sr['user_id']][$sr['sous_role']] = true;
 include __DIR__ . '/../templates/header.php';
 ?>
 <style>
-.sit-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:20px}
+.sit-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(400px,100%),1fr));gap:20px}
 .sit-card{background:white;border-radius:16px;border:1px solid var(--border);overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.06)}
 .sit-head{background:var(--navy);padding:16px 20px;display:flex;align-items:center;gap:12px}
 .sit-avatar{width:40px;height:40px;border-radius:50%;background:var(--primary-d);display:flex;align-items:center;justify-content:center;font-weight:800;color:white;font-size:15px;flex-shrink:0}

@@ -492,12 +492,15 @@ $unread = count($notifs);
 
     /* ===== RESPONSIVE ===== */
     @media (max-width: 900px) {
+      .form-row.cols-2, .form-row.cols-3 { grid-template-columns: minmax(0,1fr); }
+    }
+    /* Tablette : rail d'icônes de 68px. Téléphone (≤ 768px) : tiroir, plus bas. */
+    @media (min-width: 769px) and (max-width: 900px) {
       .sidebar { width: 68px; }
       .sidebar .brand-text, .sidebar .nav-section,
       .sidebar .nav-item span:not(.nav-icon), .sidebar .sidebar-footer .user-info,
       .sidebar .nav-badge { display: none; }
       .main-wrap { margin-left: 68px; }
-      .form-row.cols-2, .form-row.cols-3 { grid-template-columns: minmax(0,1fr); }
       /* Rail réduit à 68px : le pied de sidebar (avatar + logout) ne
          tenait déjà plus dans cette largeur avant même ce correctif — il
          débordait silencieusement, masqué par overflow-x:hidden sur
@@ -542,6 +545,8 @@ $unread = count($notifs);
       #user-chip { padding: 4px !important; gap: 0 !important; }
       #user-chip > div:nth-child(2), #user-chip-caret { display: none !important; }
     }
+    /* Réduction manuelle : sans effet sur téléphone, où le menu est un tiroir. */
+    @media (min-width: 769px) {
     html.sidebar-collapsed { --sidebar-w: 68px; }
     html.sidebar-collapsed .sidebar .brand-text,
     html.sidebar-collapsed .sidebar .nav-section,
@@ -558,6 +563,7 @@ $unread = count($notifs);
     html.sidebar-collapsed .sidebar .nav-item { justify-content: center; padding-left: 0; padding-right: 0; }
     html.sidebar-collapsed .sidebar .nav-group-label { justify-content: center; padding-left: 0; padding-right: 0; }
     html.sidebar-collapsed .sidebar .nav-group-label span { display: none; }
+    }
 
     /* Poignée à cheval sur la bordure du rail. En dehors de .sidebar
        (qui a overflow-x:hidden) et positionnée en fixed sur --sidebar-w
@@ -580,6 +586,29 @@ $unread = count($notifs);
     .sidebar-toggle:hover { background: var(--primary-l); border-color: var(--primary-d); color: var(--primary-d); }
     .sidebar-toggle i { font-size: 12px; transition: transform .25s ease; }
     html.sidebar-collapsed .sidebar-toggle i { transform: rotate(180deg); }
+    /* ===== TÉLÉPHONE (≤ 768px) =====
+       Le rail d'icônes de 68px prenait un sixième de l'écran sans libellés :
+       le menu devient un tiroir ouvert par le bouton ☰ de la barre du haut,
+       et la page prend toute la largeur. */
+    .menu-tel-btn, .menu-tel-voile { display: none; }
+    @media (max-width: 768px) {
+      .sidebar { width: 272px; max-width: 86vw; transform: translateX(-100%); transition: transform .25s ease; box-shadow: none; z-index: 300; }
+      html.menu-tel-ouvert .sidebar { transform: none; box-shadow: 8px 0 32px rgba(6,3,58,.35); }
+      .menu-tel-voile { position: fixed; inset: 0; background: rgba(6,3,58,.45); z-index: 299; }
+      html.menu-tel-ouvert .menu-tel-voile { display: block; }
+      html.menu-tel-ouvert body { overflow: hidden; }
+      .main-wrap { margin-left: 0; }
+      .menu-tel-btn { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+        width: 42px; height: 42px; border-radius: 12px; border: 1.5px solid var(--border); background: white;
+        color: var(--navy); font-size: 22px; cursor: pointer; }
+      .page-content { padding: 16px 12px; }
+      .card-header { padding: 14px 14px; flex-wrap: wrap; gap: 8px; }
+      .card-body { padding: 14px; }
+      /* Médias et champs ne dépassent jamais la largeur de l'écran. */
+      .page-content img, .page-content video, .page-content canvas { max-width: 100%; height: auto; }
+      .page-content .form-control, .page-content select, .page-content input:not([type=checkbox]):not([type=radio]) { max-width: 100%; }
+    }
+    @media (max-width: 768px) and (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
   </style>
   <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js"></script>
 
@@ -641,6 +670,7 @@ $unread = count($notifs);
   [data-theme="dark"] .topbar              { background: #1A2848; border-color: #2D4060; box-shadow: 0 1px 8px rgba(0,0,0,.3); }
   [data-theme="dark"] .topbar-title        { color: #E2E8F0; }
   [data-theme="dark"] .topbar-title small  { color: #7A99BE; }
+  [data-theme="dark"] .menu-tel-btn        { background: #1E293B; border-color: #2D4060; color: #E2E8F0; }
 
   /* 3 — Tables */
   [data-theme="dark"] th                   { background: #162032 !important; color: #94A3B8 !important; border-color: #2D4060 !important; }
@@ -1206,6 +1236,16 @@ $unread = count($notifs);
 
   /* Réduction manuelle du menu latéral — mémorisée, indépendante de la
      largeur de fenêtre (cf. le rail forcé à 68px en dessous de 900px). */
+  // Téléphone : ouvre / ferme le menu en tiroir (fermé par le voile, Échap ou un lien).
+  function menuTel(ouvrir) {
+    var html = document.documentElement;
+    var o = typeof ouvrir === 'boolean' ? ouvrir : !html.classList.contains('menu-tel-ouvert');
+    html.classList.toggle('menu-tel-ouvert', o);
+    var b = document.querySelector('.menu-tel-btn');
+    if (b) { b.setAttribute('aria-expanded', o ? 'true' : 'false'); b.setAttribute('aria-label', o ? 'Fermer le menu' : 'Ouvrir le menu'); }
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') menuTel(false); });
+  document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('.sidebar a[href]')) menuTel(false); });
   function toggleSidebar() {
     var collapsed = document.documentElement.classList.toggle('sidebar-collapsed');
     localStorage.setItem('sidebar-collapsed', collapsed ? '1' : '0');
@@ -1230,7 +1270,8 @@ $unread = count($notifs);
   <i class="ph ph-caret-left" aria-hidden="true"></i>
 </button>
 <script>syncSidebarToggleLabel();</script>
-<aside class="sidebar">
+<div class="menu-tel-voile" onclick="menuTel(false)"></div>
+<aside class="sidebar" id="menuPrincipal">
   <div class="sidebar-brand">
     <div class="brand-logo">
       <svg viewBox="0 0 26 26" width="26" height="26" fill="none">
@@ -1327,6 +1368,7 @@ $unread = count($notifs);
 
   <!-- TOP BAR -->
   <header class="topbar">
+    <button type="button" class="menu-tel-btn" onclick="menuTel()" aria-label="Ouvrir le menu" aria-controls="menuPrincipal" aria-expanded="false"><i class="ph ph-list" aria-hidden="true"></i></button>
     <h1 class="topbar-title">
       <?= h($page_title ?? 'Dashboard') ?>
       <?php if (!empty($page_subtitle)): ?>

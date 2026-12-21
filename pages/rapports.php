@@ -388,7 +388,7 @@ include __DIR__ . '/../templates/header.php';
     Période : <?= fmt_date($date_debut) ?> → <?= fmt_date($date_fin) ?>
   </span>
   <?php if(can('rapports','can_export')): ?>
-  <div style="display:flex;gap:6px">
+  <div style="display:flex;gap:6px;flex-wrap:wrap">
     <a href="<?= APP_URL ?>/api/export.php?type=equipements" class="btn btn-secondary btn-sm"><i class="ph ph-download-simple" aria-hidden="true"></i> Équipements</a>
     <a href="<?= APP_URL ?>/api/export.php?type=livraisons"  class="btn btn-secondary btn-sm"><i class="ph ph-download-simple" aria-hidden="true"></i> Livraisons</a>
     <a href="<?= APP_URL ?>/api/export.php?type=consommables" class="btn btn-secondary btn-sm"><i class="ph ph-download-simple" aria-hidden="true"></i> Consommables</a>

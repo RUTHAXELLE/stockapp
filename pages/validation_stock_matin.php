@@ -1352,6 +1352,7 @@ $nb_avec_ecart  = count(array_filter($validations_jour, fn($v) => $v['statut'] !
 .vsm-banner h2{font-family:'Plus Jakarta Sans',sans-serif;font-size:19px;font-weight:800;margin:0;color:white}
 .vsm-banner p{font-size:13px;opacity:.8;margin:4px 0 0;color:white}
 .vsm-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:24px}
+@media(max-width:768px){.vsm-kpis{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.vsm-kpi{padding:12px 10px;min-width:0}}
 .vsm-kpi{background:white;border-radius:14px;border:1px solid var(--border);padding:20px 24px}
 .vsm-kpi-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:36px;font-weight:900;line-height:1}
 .vsm-kpi-label{font-size:12px;color:var(--muted);font-weight:700;margin-top:6px;text-transform:uppercase;letter-spacing:.06em}

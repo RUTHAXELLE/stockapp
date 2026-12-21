@@ -389,6 +389,8 @@ include __DIR__ . '/../templates/header.php';
 .cb-steps{display:flex;gap:0;margin-bottom:20px;overflow:hidden;border-radius:12px;border:1.5px solid var(--border)}
 .cb-step{flex:1;padding:12px 16px;text-align:center;cursor:pointer;transition:background .15s;border-right:1px solid var(--border)}
 .cb-step:last-child{border-right:none}
+/* Téléphone : les étapes passent sur deux lignes au lieu d'être coupées. */
+@media(max-width:768px){.cb-steps{flex-wrap:wrap}.cb-step{flex:1 1 25%;min-width:0;padding:10px 6px;border-bottom:1px solid var(--border)}}
 .cb-step .sv{font-size:22px;font-weight:900;font-family:'Plus Jakarta Sans',sans-serif;line-height:1}
 .cb-step .sl{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;margin-top:2px}
 .s-attente{background:#FEF3C7}.s-attente .sv{color:#92400E}

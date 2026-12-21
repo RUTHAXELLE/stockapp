@@ -754,6 +754,7 @@ endif;
 .bobine-status.absente{background:#fdf0ef;color:#c0392b}
 .bobine-status.terminee{background:#e8f5e9;color:#2e7d32}
 .bob-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+@media(max-width:768px){#bobKpi{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px}.bk{padding:12px;gap:8px;min-width:0}}
 .bk{background:white;border:1px solid var(--border);border-radius:12px;padding:14px 18px;display:flex;align-items:center;gap:12px}
 .bk-icon{font-size:24px;flex-shrink:0}
 .bk-val{font-family:'Montserrat',sans-serif;font-size:24px;font-weight:800;color:var(--navy);line-height:1}

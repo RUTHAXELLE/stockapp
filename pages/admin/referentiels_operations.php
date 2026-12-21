@@ -236,7 +236,7 @@ include __DIR__ . '/../../templates/header.php';
   padding:9px 16px;font-family:inherit;font-size:13.5px;font-weight:700;
   color:var(--navy);cursor:pointer}
 .ref-onglet.on{border-color:var(--primary-d);background:var(--primary-l);color:var(--primary-d)}
-.ref-card{background:white;border:1px solid var(--border);border-radius:14px;
+.ref-card{overflow-x:auto;background:white;border:1px solid var(--border);border-radius:14px;
   padding:18px 20px;margin-bottom:16px}
 .ref-card h4{font-family:'Plus Jakarta Sans',sans-serif;font-size:14px;font-weight:800;
   color:var(--navy);margin:0 0 3px}

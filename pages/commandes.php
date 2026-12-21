@@ -3139,6 +3139,8 @@ include __DIR__ . '/../templates/header.php';
 .cmd-steps{display:flex;gap:0;margin-bottom:22px;overflow:hidden;border-radius:12px;border:1.5px solid var(--border)}
 .step{flex:1;padding:14px 16px;text-align:center;cursor:pointer;transition:background .15s;border-right:1px solid var(--border)}
 .step:last-child{border-right:none}
+/* Téléphone : les étapes passent sur deux lignes au lieu d'être coupées. */
+@media(max-width:768px){.cmd-steps{flex-wrap:wrap}.step{flex:1 1 25%;min-width:0;padding:10px 6px;border-bottom:1px solid var(--border)}}
 .step .s-num{font-size:22px;font-weight:900;font-family:'Plus Jakarta Sans',sans-serif;line-height:1}
 .step .s-lbl{font-size:10.5px;font-weight:600;color:var(--muted);text-transform:uppercase;margin-top:2px}
 .step .s-sous{font-size:11px;font-weight:700;color:#92400E;margin-top:3px}

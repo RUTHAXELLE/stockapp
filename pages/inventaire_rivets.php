@@ -193,6 +193,7 @@ include __DIR__ . '/../templates/header.php';
 ?>
 <style>
 .inv-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
+@media(max-width:768px){.inv-kpi{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.ik{padding:12px 14px;min-width:0}}
 .ik{background:white;border:1px solid var(--border);border-radius:14px;padding:16px 20px;border-left:4px solid var(--blue)}
 .ik.green{border-left-color:var(--success)} .ik.orange{border-left-color:#f39c12} .ik.purple{border-left-color:#8e44ad}
 .ik-val{font-family:'Plus Jakarta Sans',sans-serif;font-size:28px;font-weight:900;color:var(--navy);line-height:1}

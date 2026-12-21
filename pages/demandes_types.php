@@ -95,7 +95,7 @@ include __DIR__ . '/../templates/header.php';
   .dt-btn-ghost{background:var(--input,#f0f4f8);color:var(--text,#2c3e50)}
   .dt-card{background:var(--card,#fff);border:1.5px solid var(--border,#e2e8f0);border-radius:14px;padding:16px 18px;margin-bottom:12px}
   .dt-card.off{opacity:.6}
-  .dt-card .head{display:flex;justify-content:space-between;align-items:start;gap:12px}
+  .dt-card .head{display:flex;justify-content:space-between;align-items:start;gap:12px;flex-wrap:wrap}
   .dt-card h4{margin:0 0 3px;font-size:15px}
   .dt-code{font-size:12px;color:var(--muted,#7f8c8d);font-family:monospace}
   .dt-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}

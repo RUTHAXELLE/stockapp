@@ -238,7 +238,7 @@ include __DIR__ . '/../templates/header.php';
 
 <!-- TOOLBAR -->
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:10px">
-  <form method="GET" style="display:flex;gap:8px;align-items:center">
+  <form method="GET" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <?php if(!$site_force): ?>
     <select name="site" class="fsel" aria-label="Filtrer par site" onchange="this.form.submit()">
       <option value="0">Tous les sites</option>

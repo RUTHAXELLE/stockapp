@@ -716,6 +716,8 @@ include __DIR__ . '/../templates/header.php';
 .stock-fill{height:100%;border-radius:3px}
 .ac-footer{padding:8px 15px;background:var(--tertiary);display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--border);font-size:11.5px}
 .tabs{display:flex;border-bottom:1px solid var(--border);margin-bottom:20px;overflow-x:auto;gap:0}
+/* Téléphone : chiffres clés sur deux colonnes au lieu de sortir de l'écran. */
+@media(max-width:768px){.art-kpis{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}.art-kpis>div{padding:12px!important;min-width:0}}
 .tab-btn{padding:11px 18px;font-size:13px;font-weight:500;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;background:none;border-top:none;border-left:none;border-right:none;transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .15s, opacity .15s;white-space:nowrap;font-family:'Manrope',sans-serif}
 .tab-btn.active{color:var(--primary-d);border-bottom-color:var(--primary-d)}
 .tab-pane{display:none}.tab-pane.active{display:block}
@@ -735,7 +737,7 @@ include __DIR__ . '/../templates/header.php';
 </style>
 
 <!-- KPIs -->
-<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px">
+<div class="art-kpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px">
   <?php foreach([
     ['ph-cube',       'Articles',       $kpi_total,                   '',             '#1B75BC', false],
     ['ph-warning',    'Alertes stock',  $kpi_alertes,                 'à réappro',    '#F87171', true],
