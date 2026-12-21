@@ -2904,7 +2904,7 @@ prsChoix();
           <div class="form-section-num">5</div>
           <h4>Consommation rivets</h4>
         </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:0">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:14px;margin-bottom:0">
         <div style="background:#e3f2fd;border-radius:12px;padding:14px;border:1.5px solid #90caf9">
           <div style="font-size:12px;font-weight:700;color:#1565c0;margin-bottom:10px"><i class="ph ph-circle" aria-hidden="true"></i> Rivets Gonflables</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">

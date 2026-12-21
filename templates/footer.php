@@ -235,8 +235,8 @@ function liveRefresh(opts) {
       });
     }));
   }
-  // Mode automatique : tout tableau de la page d'au moins 4 colonnes passe en
-  // cartes sur téléphone. Exclus : data-tel="tableau" (tableau à garder tel
+  // Mode automatique : tout tableau (page ou fenêtre) d'au moins 4 colonnes
+  // passe en cartes sur téléphone. Exclus : data-tel="tableau" (tableau à garder tel
   // quel), en-tête sur plusieurs lignes, cellules fusionnées en hauteur,
   // tableau dans un tableau. Si la page n'a posé aucun rôle, ils sont déduits
   // des intitulés : 1re colonne nommée = titre, « Statut » ou « État » =
@@ -245,10 +245,15 @@ function liveRefresh(opts) {
   // (AJAX), d'où la relance à chaque changement de la page.
   function auto(t) {
     if (t.classList.contains('cartes-tel') || t.dataset.tel) return;
-    t.dataset.tel = 'vu';
-    if (!t.tHead || t.tHead.rows.length !== 1 || t.parentElement.closest('table')) return;
+    const vu = () => { t.dataset.tel = 'vu'; };
+    if (!t.tHead || t.tHead.rows.length !== 1 || t.parentElement.closest('table') || t.querySelector('[rowspan]')) return vu();
     const ths = Array.from(t.tHead.rows[0].cells);
-    if (ths.reduce((n, th) => n + (th.colSpan || 1), 0) < 4 || t.querySelector('[rowspan]')) return;
+    const nb = ths.reduce((n, th) => n + (th.colSpan || 1), 0);
+    if (nb < 2) return vu();
+    // 2 ou 3 colonnes : en cartes seulement si le tableau, affiché sur un
+    // téléphone, dépasse sa place (fenêtre de détail par exemple). Remesuré
+    // à chaque changement : ses lignes peuvent arriver après coup.
+    if (nb < 4 && (window.innerWidth > 768 || !t.offsetWidth || t.offsetWidth <= t.parentElement.clientWidth + 2)) return;
     if (!ths.some(th => th.dataset.carte)) {
       const txt = th => th.textContent.replace(/\s+/g, ' ').trim();
       const titre = ths.find(th => txt(th));
@@ -265,7 +270,7 @@ function liveRefresh(opts) {
     t.classList.add('cartes-tel');
   }
   const tout = () => {
-    document.querySelectorAll('.page-content table').forEach(auto);
+    document.querySelectorAll('table').forEach(auto);
     document.querySelectorAll('table.cartes-tel').forEach(etiqueter);
   };
   let prevu = null;

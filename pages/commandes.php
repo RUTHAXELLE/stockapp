@@ -4203,8 +4203,8 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
 
       <div id="detail-content" style="display:none">
 
-        <!-- Grille infos -->
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px">
+        <!-- Grille infos (2 colonnes sur téléphone) -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;margin-bottom:18px">
           <div style="background:var(--tertiary);border-radius:10px;padding:10px 13px;border:1px solid var(--border)">
             <div style="font-size:12px;text-transform:uppercase;color:var(--muted);font-weight:700;letter-spacing:.5px;margin-bottom:3px">Site</div>
             <div id="detail-site" style="font-size:13px;font-weight:700;color:var(--navy)"></div>
@@ -4274,11 +4274,11 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
     </div>
 
     <!-- Pied -->
-    <div style="padding:14px 24px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px">
+    <div style="padding:14px 24px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
       <a id="detail-pdf-link" href="#" target="_blank" class="btn btn-secondary" style="font-size:12px">
         <i class="ph-duotone ph-printer"></i> PDF
       </a>
-      <div style="display:flex;gap:10px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px">
         <button id="detail-btn-valider" style="display:none" class="btn btn-primary" onclick="validerDepuisDetail()">
           <i class="ph-duotone ph-check-circle"></i> Traiter les lignes
         </button>

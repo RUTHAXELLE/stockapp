@@ -646,6 +646,11 @@ $unread = count($notifs);
       /* Ligne de total ou message : pas de cadre de carte. */
       table.cartes-tel > :is(tbody,tfoot) > tr:has(> td[colspan]:only-child) { display: block; background: none; border: none; box-shadow: none; padding: 8px 0; }
     }
+    /* Fenêtres sur téléphone : une rangée de boutons passe à la ligne au lieu
+       de pousser le dernier (souvent « Fermer ») hors de la fenêtre. */
+    @media (max-width: 768px) {
+      :is(.modal-overlay, .ach-modal-bg, .modal-bg, .modal, [id^="modal"], [id^="Modal"], dialog) :has(> .btn ~ .btn) { flex-wrap: wrap; }
+    }
     [data-theme="dark"] table.cartes-tel > :is(tbody,tfoot) > tr { --card: #1E293B; }
   </style>
   <script src="https://unpkg.com/@phosphor-icons/web@2.1.1/src/index.js"></script>
