@@ -3551,7 +3551,7 @@ $filtre_a_expedier = $flux_ok && !$livreur_ok && !$is_coord && !$kpi_magasinier;
     <h3><i class="ph-duotone ph-shopping-cart"></i> Commandes <span style="font-size:12px;font-weight:400;color:var(--muted)">(<?= count($commandes) ?>)</span></h3>
   </div>
   <div class="table-wrap">
-    <table data-lignes-visibles="4">
+    <table data-lignes-visibles="4" data-remplir-ecran="24">
       <thead><tr>
         <th>N° Commande</th><th>Site</th><th>Date</th>
         <th style="text-align:center">Articles</th>

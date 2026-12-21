@@ -162,7 +162,8 @@ function liveRefresh(opts) {
 
 // ===== LISTE LIMITÉE À N LIGNES AVEC DÉFILEMENT =====
 // <table data-lignes-visibles="6"> : son conteneur (.table-wrap) montre les
-// N premières lignes, la suite défile, l'en-tête reste visible. La hauteur
+// N premières lignes, la suite défile, l'en-tête reste visible. Avec
+// data-remplir-ecran, il va jusqu'au bas de la fenêtre (N lignes au moins). La hauteur
 // est mesurée (les lignes n'ont pas toutes la même hauteur). Le style
 // d'origine du conteneur est gardé dans data-style-orig, pour que
 // l'actualisation automatique ne prenne pas la hauteur posée ici pour un
@@ -177,7 +178,17 @@ function liveRefresh(opts) {
     let haut = '';
     if (lignes.length > n) {
       const tete = t.tHead ? t.tHead.getBoundingClientRect().height : 0;
-      haut = Math.ceil(tete + lignes.slice(0, n).reduce((s, r) => s + r.getBoundingClientRect().height, 0) + 2) + 'px';
+      let h = Math.ceil(tete + lignes.slice(0, n).reduce((s, r) => s + r.getBoundingClientRect().height, 0) + 2);
+      // data-remplir-ecran="24" : la liste descend jusqu'au bas de la fenêtre
+      // (moins cette marge), N lignes restant le minimum des petits écrans ;
+      // sinon un grand écran gardait N lignes et une moitié vide.
+      if (t.dataset.remplirEcran !== undefined) {
+        const marge = parseInt(t.dataset.remplirEcran, 10) || 24;
+        const dispo = Math.floor(window.innerHeight - (wrap.getBoundingClientRect().top + window.scrollY) - marge);
+        const tout  = Math.ceil(tete + lignes.reduce((s, r) => s + r.getBoundingClientRect().height, 0) + 2);
+        h = tout <= Math.max(h, dispo) ? 0 : Math.max(h, dispo);
+      }
+      if (h) haut = h + 'px';
     }
     if (wrap.style.overflowY !== 'auto') wrap.style.overflowY = 'auto';
     if (wrap.style.maxHeight !== haut) wrap.style.maxHeight = haut;
