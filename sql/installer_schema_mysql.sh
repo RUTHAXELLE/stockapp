@@ -120,7 +120,7 @@ FICHIERS="stockapp.sql demandes_internes_mysql.sql agents_mysql.sql achats_mysql
  migration_app_parametres_mysql.sql
  migration_pmma_cartons_mysql.sql migration_pmma_cartons_utilisation_mysql.sql
  migration_permission_rapport_site_mysql.sql migration_historique_entrees_mysql.sql migration_commande_equipements_mysql.sql
- migration_achats_offre_proforma_mysql.sql"
+ migration_achats_offre_proforma_mysql.sql migration_demandes_plateformes_piece_identite_mysql.sql"
 
 echo "==> Installation du schéma dans $DB_NAME@$DB_HOST"
 for f in $FICHIERS; do

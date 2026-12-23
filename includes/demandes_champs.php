@@ -41,6 +41,10 @@ function di_champs_config(): array {
             // sur les plateformes NSIIV.
             ['key'=>'agent_email',    'label'=>"Email de l'agent",         'type'=>'email', 'editable_after_autofill'=>true, 'suffixe'=>"si l'agent en a déjà une"],
             ['key'=>'agent_fonction', 'label'=>"Fonction de l'agent",      'type'=>'text',  'required'=>true],
+            // Pièce déposée avec la demande et ouverte depuis la fiche par
+            // chaque visa (N+1, IT, DG) puis par l'IT qui crée les comptes.
+            ['key'=>'piece_identite', 'label'=>"Pièce d'identité de l'agent", 'type'=>'fichier', 'required'=>true,
+             'suffixe'=>'PDF, JPG ou PNG · 10 Mo maximum'],
             ['key'=>'periode_acces',  'label'=>"Période d'accès",          'type'=>'daterange', 'span'=>true, 'section'=>"Accès demandé"],
             ['key'=>'departement',    'label'=>'Département',               'type'=>'text'],
             ['key'=>'responsable_hierarchique','label'=>'Responsable hiérarchique','type'=>'text'],
@@ -169,20 +173,20 @@ function di_champs_of(string $typeCode): array {
  *
  * Une entrée qui porte la clé « section » ouvre un bandeau avant elle.
  */
-function di_render_form(array $fields, array $valeurs = []): string {
+function di_render_form(array $fields, array $valeurs = [], ?int $demandeId = null): string {
     ob_start();
     echo '<div class="di-doc">';
     foreach ($fields as $f) {
         if (!empty($f['section'])) {
             echo '<h3 class="di-band">' . h($f['section']) . '</h3>';
         }
-        echo di_render_field($f, $valeurs[$f['key']] ?? '');
+        echo di_render_field($f, $valeurs[$f['key']] ?? '', $demandeId);
     }
     echo '</div>';
     return ob_get_clean();
 }
 
-function di_render_field(array $f, $value = ''): string {
+function di_render_field(array $f, $value = '', ?int $demandeId = null): string {
     $key   = h($f['key']);
     $label = h($f['label']);
     // abbr plutôt qu'une étoile nue : lue « obligatoire » et non « astérisque ».
@@ -234,6 +238,22 @@ function di_render_field(array $f, $value = ''): string {
             echo '<option value="'.h($s['nom']).'"'.$sel.'>'.h($s['nom']).'</option>';
         }
         echo "</select>";
+    } elseif ($type === 'fichier') {
+        // Le fichier part avec le formulaire (fichier_<clé>), hors de champs[] :
+        // la valeur enregistrée est le nom attribué par le serveur, jamais un
+        // texte envoyé par le navigateur. Une pièce déjà déposée (brouillon)
+        // reste en place tant qu'on n'en choisit pas une autre.
+        $deja = is_string($value) && $value !== '';
+        $reqF = ($reqA !== '' && !$deja) ? ' required' : '';
+        echo "<input type=\"file\" id=\"f_$key\" name=\"fichier_$key\" accept=\".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png\"$reqF>";
+        if ($deja) {
+            $lien = $demandeId ? APP_URL . '/pages/demandes.php?id=' . $demandeId . '&piece=' . rawurlencode($f['key']) : '';
+            echo '<span class="di-suffixe di-suffixe-long">Pièce déjà jointe'
+               . ($lien ? ' (<a href="' . h($lien) . '" target="_blank" rel="noopener">voir</a>)' : '')
+               . ' : choisissez un fichier seulement pour la remplacer.</span>';
+        } elseif (!empty($f['suffixe'])) {
+            echo '<span class="di-suffixe">' . h($f['suffixe']) . '</span>';
+        }
     } elseif ($type === 'plateformes') {
         $sel = is_array($value) ? $value : [];
         echo '<div class="di-plats">';
@@ -308,6 +328,9 @@ function di_display_value(array $f, $value): string {
         return h(implode(', ', $labels));
     }
     if ($type === 'select' && isset($f['options'][$value])) return h((string)$f['options'][$value]);
+    // Le nom technique du fichier ne dit rien au lecteur : la fiche affiche un
+    // lien (pages/demandes.php), le PDF signale seulement la pièce.
+    if ($type === 'fichier') return is_string($value) && $value !== '' ? 'Jointe à la demande' : '';
     return h((string)$value);
 }
 

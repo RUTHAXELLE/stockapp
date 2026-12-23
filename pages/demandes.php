@@ -23,29 +23,7 @@ $is_admin = in_array(($user['role_slug'] ?? ''), ['admin','superadmin'], true) |
 if (($_GET['export'] ?? '') === 'pdf' && !empty($_GET['id'])) {
     $d = di_get((int)$_GET['id']);
     if (!$d) { http_response_code(404); exit('Demande introuvable.'); }
-    $owner = (int)$d['demandeur_id'] === (int)$user['id'];
-    $wf = di_workflow_of($d);
-    $isValidator = false;
-    foreach ($wf as $st) if (in_array($st['role'], $my_roles, true)) $isValidator = true;
-    if (!$isValidator && in_array((int)$user['id'], di_n1_de_demande($d), true)) $isValidator = true;
-    if (!$isValidator) {
-        foreach ($wf as $st) {
-            $dept_id = db_fetch_value("SELECT departement_id FROM di_roles WHERE code=?", [$st['role']]);
-            if ($dept_id && db_fetch_value("SELECT COUNT(*) FROM user_departements WHERE user_id=? AND departement_id=?", [(int)$user['id'], (int)$dept_id])) {
-                $isValidator = true; break;
-            }
-        }
-    }
-    // Traitement IT : certains types (ex. transfert_agent) n'ont pas d'étape
-    // "it" dans leur circuit de validation alors qu'ils exigent un traitement
-    // IT après approbation — l'IT doit pouvoir ouvrir la fiche pour la traiter.
-    if (!$isValidator) {
-        $dType = di_type($d['type_code']);
-        if (!empty($dType['traitement_it']) && di_user_can_traiter_it((int)$user['id'], $my_roles)) {
-            $isValidator = true;
-        }
-    }
-    if (!$owner && !$isValidator && !$is_admin) { http_response_code(403); exit('Accès refusé.'); }
+    if (!di_peut_consulter($d, $user, $my_roles, $is_admin)) { http_response_code(403); exit('Accès refusé.'); }
 
     $autoload = __DIR__ . '/../vendor/autoload.php';
     if (!file_exists($autoload)) { header('Content-Type:text/plain'); exit('Dompdf non installé.'); }
@@ -251,39 +229,38 @@ CELL;
 HTML;
 }
 
+// ── PIÈCE JOINTE ?id=X&piece=<clé du champ>
+//    Mêmes droits que la fiche : la pièce d'identité n'est pas servie par
+//    pages/fichier.php, ouvert à tout un écran, mais par la demande elle-même.
+if (isset($_GET['piece']) && !empty($_GET['id'])) {
+    require_once __DIR__ . '/../includes/upload.php';
+    $d = di_get((int)$_GET['id']);
+    if (!$d || !di_peut_consulter($d, $user, $my_roles, $is_admin)) { http_response_code(403); exit('Accès refusé.'); }
+    $champ = null;
+    foreach (di_champs_of($d['type_code']) as $f) {
+        if ($f['key'] === (string)$_GET['piece'] && ($f['type'] ?? '') === 'fichier') { $champ = $f; break; }
+    }
+    $nom = $champ ? basename((string)($d['champs'][$champ['key']] ?? '')) : '';
+    $contenu = $nom !== '' ? upload_contenu('demande', $nom) : null;
+    if ($contenu === null) { http_response_code(404); exit('Pièce introuvable.'); }
+    $mimes = ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'png' => 'image/png'];
+    $ext   = strtolower(pathinfo($nom, PATHINFO_EXTENSION));
+    if (!isset($mimes[$ext])) { http_response_code(404); exit('Pièce introuvable.'); }
+    header('Content-Type: ' . $mimes[$ext]);
+    header('Content-Disposition: inline; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '_', $d['numero'] . '_' . $champ['key']) . '.' . $ext . '"');
+    header('Content-Length: ' . strlen($contenu));
+    header('X-Content-Type-Options: nosniff');
+    // Donnée personnelle : pas de copie dans le cache du navigateur.
+    header('Cache-Control: private, no-store');
+    echo $contenu;
+    exit;
+}
+
 // ── Vue DÉTAIL (?id=)
 $detail = null;
 if (!empty($_GET['id'])) {
     $detail = di_get((int)$_GET['id']);
-    if ($detail) {
-        $owner = (int)$detail['demandeur_id'] === (int)$user['id'];
-        $wf = di_workflow_of($detail);
-        $isValidator = false;
-        foreach ($wf as $st) if (in_array($st['role'], $my_roles, true)) $isValidator = true;
-        // N+1 résolu pour cette demande
-        if (!$isValidator && in_array((int)$user['id'], di_n1_de_demande($detail), true)) {
-            $isValidator = true;
-        }
-        // Validation par département : membre d'un département lié à une étape du circuit
-        if (!$isValidator) {
-            foreach ($wf as $st) {
-                $dept_id = db_fetch_value("SELECT departement_id FROM di_roles WHERE code=?", [$st['role']]);
-                if ($dept_id && db_fetch_value("SELECT COUNT(*) FROM user_departements WHERE user_id=? AND departement_id=?", [(int)$user['id'], (int)$dept_id])) {
-                    $isValidator = true; break;
-                }
-            }
-        }
-        // Traitement IT : certains types (ex. transfert_agent) n'ont pas d'étape
-        // "it" dans leur circuit de validation alors qu'ils exigent un traitement
-        // IT après approbation — l'IT doit pouvoir ouvrir la fiche pour la traiter.
-        if (!$isValidator) {
-            $dType = di_type($detail['type_code']);
-            if (!empty($dType['traitement_it']) && di_user_can_traiter_it((int)$user['id'], $my_roles)) {
-                $isValidator = true;
-            }
-        }
-        if (!$owner && !$isValidator && !$is_admin) { $detail = null; }
-    }
+    if ($detail && !di_peut_consulter($detail, $user, $my_roles, $is_admin)) { $detail = null; }
 }
 
 // ── Filtres liste
@@ -368,6 +345,8 @@ include __DIR__ . '/../templates/header.php';
   .di-step.current{border-color:#3B4FBE;background:#eef1fc;color:#3B4FBE;font-weight:700}
   .di-kv{display:grid;grid-template-columns:220px 1fr;gap:8px 16px;font-size:14px}
   .di-kv .k{color:var(--muted,#7f8c8d)}
+  .di-piece{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:#3B4FBE;text-decoration:none}
+  .di-piece:hover{text-decoration:underline}
   .di-alert{display:none;padding:11px 15px;border-radius:9px;font-size:13px;margin-bottom:14px}
   .di-alert.err{display:block;background:#fdf0ef;color:#e74c3c;border-left:3px solid #e74c3c}
   .di-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:999;align-items:center;justify-content:center}
@@ -445,7 +424,12 @@ include __DIR__ . '/../templates/header.php';
     <h4 style="margin:0 0 14px">Détails de la demande</h4>
     <div class="di-kv">
       <?php foreach ($fields as $f): $v = $detail['champs'][$f['key']] ?? ''; if (di_value_empty($v)) continue; ?>
-        <div class="k"><?= h($f['label']) ?></div><div><?= nl2br(di_display_value($f, $v)) ?></div>
+        <div class="k"><?= h($f['label']) ?></div>
+        <?php if (($f['type'] ?? '') === 'fichier'): ?>
+        <div><a href="<?= APP_URL ?>/pages/demandes.php?id=<?= (int)$detail['id'] ?>&piece=<?= rawurlencode($f['key']) ?>" target="_blank" rel="noopener" class="di-piece"><i class="ph-duotone ph-<?= str_ends_with(strtolower((string)$v), '.pdf') ? 'file-pdf' : 'image' ?>"></i> Voir la pièce</a></div>
+        <?php else: ?>
+        <div><?= nl2br(di_display_value($f, $v)) ?></div>
+        <?php endif; ?>
       <?php endforeach; ?>
     </div>
   </div>

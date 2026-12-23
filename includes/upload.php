@@ -9,6 +9,7 @@ define('UPLOAD_FICHE_DIR', UPLOAD_DIR . 'fiches/');
 define('UPLOAD_FEB_DIR',   UPLOAD_DIR . 'feb/');
 define('UPLOAD_VALIDATION_DIR', UPLOAD_DIR . 'validation/');
 define('UPLOAD_FOURNISSEUR_DIR', UPLOAD_DIR . 'fournisseurs/');
+define('UPLOAD_DEMANDE_DIR', UPLOAD_DIR . 'demandes/');   // pièces des demandes internes
 define('UPLOAD_MAX_SIZE',  10 * 1024 * 1024);  // 10 Mo
 define('UPLOAD_URL',       APP_URL . '/uploads/');
 
@@ -27,7 +28,7 @@ const UPLOAD_ALLOWED_TYPES = [
  * S'assure que les dossiers d'upload existent.
  */
 function upload_ensure_dirs(): void {
-    foreach ([UPLOAD_BL_DIR, UPLOAD_FICHE_DIR, UPLOAD_FEB_DIR, UPLOAD_VALIDATION_DIR, UPLOAD_FOURNISSEUR_DIR] as $dir) {
+    foreach ([UPLOAD_BL_DIR, UPLOAD_FICHE_DIR, UPLOAD_FEB_DIR, UPLOAD_VALIDATION_DIR, UPLOAD_FOURNISSEUR_DIR, UPLOAD_DEMANDE_DIR] as $dir) {
         if (!is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
@@ -45,7 +46,8 @@ function upload_ensure_dirs(): void {
  * (fichiers_archives absente), tout reste sur le disque comme avant.
  */
 const UPLOAD_SOUS_DOSSIERS = ['bl' => 'bl', 'fiche' => 'fiches', 'feb' => 'feb',
-                              'validation' => 'validation', 'fournisseur' => 'fournisseurs'];
+                              'validation' => 'validation', 'fournisseur' => 'fournisseurs',
+                              'demande' => 'demandes'];
 
 function upload_dossier(string $type): string {
     return UPLOAD_DIR . (UPLOAD_SOUS_DOSSIERS[$type] ?? 'bl') . '/';
@@ -142,6 +144,7 @@ function upload_document(string $field_name, string $type, string $prefix, bool 
         'fiche'       => UPLOAD_FICHE_DIR,
         'feb'         => UPLOAD_FEB_DIR,
         'fournisseur' => UPLOAD_FOURNISSEUR_DIR,
+        'demande'     => UPLOAD_DEMANDE_DIR,
         default       => UPLOAD_BL_DIR,
     };
 
@@ -156,7 +159,7 @@ function upload_document(string $field_name, string $type, string $prefix, bool 
             }
             $label = match ($type) {
                 'fiche' => 'fiche signée',
-                'feb'   => 'pièce jointe',
+                'feb', 'demande' => 'pièce jointe',
                 default => 'bon de livraison',
             };
             return ['success' => false, 'filename' => null,
@@ -218,6 +221,7 @@ function upload_delete(string $filename, string $type): void {
         'feb'         => UPLOAD_FEB_DIR,
         'validation'  => UPLOAD_VALIDATION_DIR,
         'fournisseur' => UPLOAD_FOURNISSEUR_DIR,
+        'demande'     => UPLOAD_DEMANDE_DIR,
         default       => UPLOAD_BL_DIR,
     };
     $path = $dir . basename($filename);

@@ -42,12 +42,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     $soumettre = ($_POST['action'] ?? '') === 'soumettre';
     $brouillon_id = (int)($_POST['demande_id'] ?? 0);
     if (!is_array($champs)) $champs = [];
+    $nouveaux = $remplaces = [];
     try {
+        // Pièces jointes : celles du brouillon restent, sauf si un nouveau
+        // fichier les remplace. Le brouillon d'un autre est refusé plus loin
+        // (di_maj_brouillon) ; on ne reprend ses pièces que s'il est à soi.
+        $existant = $brouillon_id ? di_get($brouillon_id) : null;
+        $mien     = $existant && (int)$existant['demandeur_id'] === (int)$user['id'] && $existant['statut'] === 'brouillon';
+        [$champs, $nouveaux, $remplaces] = di_recevoir_fichiers(
+            $mien ? $existant['type_code'] : $type, $champs, $mien ? $existant['champs'] : []);
         // Brouillon repris : mis à jour (et soumis si demandé), pas recréé.
         if ($brouillon_id) { di_maj_brouillon($brouillon_id, $user, $champs, $soumettre); $id = $brouillon_id; }
         else $id = di_creer($user, $type, $champs, $soumettre);
+        di_supprimer_fichiers($remplaces);
         json_response(true, $soumettre ? 'Demande soumise.' : 'Brouillon enregistré.', ['id' => $id]);
     } catch (Exception $e) {
+        // Demande refusée : aucun fichier ne reste en base sans demande pour
+        // le citer (ni le nouveau, ni celui qu'il a remplacé).
+        di_supprimer_fichiers(array_merge($nouveaux, $remplaces));
         json_response(false, $e->getMessage());
     }
 }
@@ -175,6 +187,20 @@ include __DIR__ . '/../templates/header.php';
      largeur pour que le clic porte partout, seul le champ se resserre. */
   .di-val input.di-court{max-width:210px}
   .di-suffixe{font-size:12.5px;color:#475569;padding-right:16px;white-space:nowrap;flex-shrink:0}
+
+  /* Pièce jointe : le bouton du sélecteur reprend celui des boutons
+     secondaires, le nom du fichier choisi reste lisible à côté. */
+  .di-val input[type=file]{height:auto;padding:8px 16px;font-size:13px;color:#31405e;cursor:pointer}
+  .di-val input[type=file]::file-selector-button{margin-right:12px;padding:7px 14px;border-radius:8px;
+    border:1px solid #b9c3d6;background:#fff;color:#31405e;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .di-val input[type=file]::file-selector-button:hover{background:#eef2f9;border-color:#7d8aa5;color:#3B4FBE}
+  .di-suffixe-long{white-space:normal;flex-shrink:1}
+  /* Sur téléphone, la mention passe sous le sélecteur : à côté, elle
+     masquait le nom du fichier choisi. */
+  @media(max-width:640px){
+    .di-val:has(input[type=file]){flex-wrap:wrap}
+    .di-val:has(input[type=file]) .di-suffixe{padding:0 16px 10px;white-space:normal}
+  }
 
   .di-val select{cursor:pointer;appearance:none;-webkit-appearance:none;padding-right:42px;
     background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
@@ -310,7 +336,7 @@ include __DIR__ . '/../templates/header.php';
     <!-- role=alert : l'échec de soumission est annoncé, pas seulement affiché.
          aria-live=assertive parce qu'il interrompt une action volontaire. -->
     <div class="di-alert" id="di-err" role="alert" aria-live="assertive"></div>
-    <?= di_render_form($fields, $brouillon['champs'] ?? []) ?>
+    <?= di_render_form($fields, $brouillon['champs'] ?? [], $brouillon ? (int)$brouillon['id'] : null) ?>
     <?php if ($sel === 'autorisation_absence'): ?>
       <!-- Masquée tant qu'aucun type de permission n'impose sa durée. Elle
            explique le verrouillage plutôt que de le laisser deviner. -->

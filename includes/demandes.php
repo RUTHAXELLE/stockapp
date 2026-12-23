@@ -615,6 +615,75 @@ function di_get(int $id): ?array {
     return $d;
 }
 
+// ── Qui peut ouvrir la fiche d'une demande (et donc ses pièces jointes) :
+//    le demandeur, tout valideur de son circuit (rôle, N+1 résolu, membre du
+//    département lié à une étape), l'IT pour les types à traitement IT, et
+//    l'administration / la DG ($is_admin, calculé par l'appelant).
+function di_peut_consulter(array $d, array $user, array $my_roles, bool $is_admin): bool {
+    if ($is_admin || (int)$d['demandeur_id'] === (int)$user['id']) return true;
+    $wf = di_workflow_of($d);
+    foreach ($wf as $st) if (in_array($st['role'], $my_roles, true)) return true;
+    if (in_array((int)$user['id'], di_n1_de_demande($d), true)) return true;
+    foreach ($wf as $st) {
+        $dept_id = db_fetch_value("SELECT departement_id FROM di_roles WHERE code=?", [$st['role']]);
+        if ($dept_id && db_fetch_value("SELECT COUNT(*) FROM user_departements WHERE user_id=? AND departement_id=?", [(int)$user['id'], (int)$dept_id])) {
+            return true;
+        }
+    }
+    // Traitement IT : certains types (ex. transfert_agent) n'ont pas d'étape
+    // "it" dans leur circuit de validation alors qu'ils exigent un traitement
+    // IT après approbation — l'IT doit pouvoir ouvrir la fiche pour la traiter.
+    $dType = di_type($d['type_code']);
+    return !empty($dType['traitement_it']) && di_user_can_traiter_it((int)$user['id'], $my_roles);
+}
+
+// ── Pièces jointes d'une demande (champs de type « fichier »).
+//    Le fichier est archivé en base (fichiers_archives, type 'demande') et la
+//    valeur du champ est le nom attribué par le serveur. Ce que le navigateur
+//    envoie dans champs[] pour ces clés est ignoré.
+//    Retourne [champs complétés, fichiers déposés par cette requête, fichiers remplacés].
+function di_recevoir_fichiers(string $typeCode, array $champs, array $existants = []): array {
+    require_once __DIR__ . '/upload.php';
+    $nouveaux = []; $remplaces = [];
+    try {
+        foreach (di_champs_of($typeCode) as $f) {
+            if (($f['type'] ?? '') !== 'fichier') continue;
+            $key = $f['key'];
+            unset($champs[$key]);
+            $ancien = is_string($existants[$key] ?? null) ? $existants[$key] : '';
+            if ($ancien !== '') $champs[$key] = $ancien;
+            $r = upload_document('fichier_' . $key, 'demande', 'demande_' . $key, false);
+            if (!$r['success']) {
+                // Le message générique d'upload cite aussi WEBP, refusé ici.
+                $msg = str_starts_with($r['message'], 'Format non autorisé') ? 'format non autorisé. Utilisez PDF, JPG ou PNG.' : $r['message'];
+                throw new Exception("{$f['label']} : $msg");
+            }
+            if (!$r['filename']) continue;
+            $nouveaux[] = $r['filename'];
+            if (!in_array(strtolower(pathinfo($r['filename'], PATHINFO_EXTENSION)), ['pdf', 'jpg', 'png'], true)) {
+                throw new Exception("{$f['label']} : format non autorisé. Utilisez PDF, JPG ou PNG.");
+            }
+            $champs[$key] = $r['filename'];
+            if ($ancien !== '') $remplaces[] = $ancien;
+        }
+    } catch (Exception $e) {
+        di_supprimer_fichiers($nouveaux);
+        throw $e;
+    }
+    return [$champs, $nouveaux, $remplaces];
+}
+
+// Un fichier encore cité par une demande n'est jamais supprimé : un brouillon
+// peut être enregistré avec sa pièce, puis sa soumission échouer.
+function di_supprimer_fichiers(array $noms): void {
+    if (!$noms) return;
+    require_once __DIR__ . '/upload.php';
+    foreach ($noms as $n) {
+        if (db_fetch_value("SELECT COUNT(*) FROM di_demandes WHERE champs LIKE ?", ['%"' . $n . '"%'])) continue;
+        upload_delete($n, 'demande');
+    }
+}
+
 // ── Circuit effectif d'une demande (snapshot figé, sinon circuit courant du type)
 function di_workflow_of(array $demande): array {
     return !empty($demande['workflow_snapshot']) ? $demande['workflow_snapshot'] : di_workflow($demande['type_code']);
