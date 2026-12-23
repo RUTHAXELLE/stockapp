@@ -816,7 +816,10 @@ if (isset($_GET['export'])) {
 include __DIR__ . '/../templates/header.php';
 ?>
 <style>
-.equip-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px}
+.equip-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:12px;margin-bottom:20px}
+/* Écran de portable : les 8 tuiles tiennent sur une ligne (plus compactes)
+   pour laisser la hauteur au tableau. */
+@media (max-width:1500px){.equip-kpis{gap:8px;margin-bottom:14px}.ek{padding:9px 11px}.ek-val{font-size:20px}.ek-lbl{font-size:10.5px;letter-spacing:.2px}}
 .ek.teal{border-left-color:#16a34a} .ek.grey{border-left-color:#9ca3af}
 .ek{background:white;border-radius:13px;border:1px solid var(--border);padding:14px 16px;border-left:4px solid var(--blue);display:block;text-decoration:none;color:inherit;cursor:pointer;transition:box-shadow .15s,border-color .15s}
 .ek:hover{box-shadow:0 2px 10px rgba(0,0,0,.08)}
@@ -1037,8 +1040,24 @@ include __DIR__ . '/../templates/header.php';
       <?php endif; ?>
     </h3>
   </div>
-<style>.eq-scroll{max-height:calc(52px + 4 * 66px);overflow-y:auto}.eq-scroll thead th{position:sticky;top:0;z-index:2;background:var(--input,#f8fafc);box-shadow:0 1px 0 var(--border,#e2e8f0)}.eq-scroll .eq-act{position:sticky;right:0;z-index:1;background:var(--card,#fff);box-shadow:-6px 0 8px -6px rgba(15,23,42,.18)}.eq-scroll thead th.eq-act{z-index:3;background:var(--input,#f8fafc)}.eq-scroll tr.eq-hs td.eq-act{background:#fff5f5}.eq-scroll td.eq-nw{white-space:nowrap}[data-theme="dark"] .eq-scroll .eq-act{background:#1E293B}[data-theme="dark"] .eq-scroll tr.eq-hs td.eq-act{background:#3b2230}</style>
+<style>.eq-scroll{max-height:max(calc(52px + 4 * 66px), calc(100vh - 380px));overflow-y:auto}.eq-scroll thead th{position:sticky;top:0;z-index:2;background:var(--input,#f8fafc);box-shadow:0 1px 0 var(--border,#e2e8f0)}.eq-scroll .eq-act{position:sticky;right:0;z-index:1;background:var(--card,#fff);box-shadow:-6px 0 8px -6px rgba(15,23,42,.18)}.eq-scroll thead th.eq-act{z-index:3;background:var(--input,#f8fafc)}.eq-scroll tr.eq-hs td.eq-act{background:#fff5f5}.eq-scroll td.eq-nw{white-space:nowrap}[data-theme="dark"] .eq-scroll .eq-act{background:#1E293B}[data-theme="dark"] .eq-scroll tr.eq-hs td.eq-act{background:#3b2230}</style>
   <div class="table-wrap eq-scroll">
+<script>
+// Hauteur du tableau ajustée à l'écran : il descend jusqu'au bas de la
+// fenêtre (pagination comprise) au lieu de 4 lignes fixes, qui laissaient
+// la moitié d'un grand écran vide. Jamais moins de 4 lignes (petits écrans).
+(function () {
+  const wrap = document.currentScript.parentNode;
+  const ajuster = () => {
+    const haut = wrap.getBoundingClientRect().top + window.scrollY;
+    const pied = 76; // pagination + marge sous la carte
+    wrap.style.maxHeight = Math.max(52 + 4 * 66, window.innerHeight - haut - pied) + 'px';
+  };
+  ajuster();
+  window.addEventListener('resize', ajuster);
+  document.addEventListener('DOMContentLoaded', ajuster);
+})();
+</script>
     <table data-paginer="25" class="cartes-tel">
       <thead><tr>
         <th data-carte="titre">N° interne</th><th>Marque</th><th>Modèle</th><th>N° série fabricant</th><th>Site</th>
