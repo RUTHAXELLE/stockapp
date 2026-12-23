@@ -11,6 +11,7 @@ require_once __DIR__ . '/../includes/notifications.php';
 require_once __DIR__ . '/../includes/referentiels.php';
 require_once __DIR__ . '/../includes/validation_stock.php';
 require_once __DIR__ . '/../includes/historique_optoplate.php';
+require_once __DIR__ . '/../includes/point_validation.php';
 
 require_auth();
 
@@ -402,9 +403,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
                             "Points générés depuis OptoPlate : {$point_auto['points']} point(s), " . count($point_auto['sites']) . " site(s)");
                     }
 
+                    // Points 18h soumis des jours couverts par le fichier : validés d'office
+                    // s'ils n'ont aucun écart. Avant le contrôle de cohérence, qui ne
+                    // compte que les points validés.
+                    $jours_couverts = array_merge(array_keys($jours_pose), [$date_import]);
+                    $points_valides_auto = pj_valider_auto_import(min($jours_couverts), max($jours_couverts), (int)$user['id']);
+
                     // Vérifier cohérence plaques EMUCI vs PJ coordinateur
                     $auto_resultats  = _verifier_coherence_optoplate($date_import, $user['id']);
-                    $nb_valide_auto  = 0;
+                    $nb_valide_auto  = count($points_valides_auto['valides']);
                     $nb_incoherent   = count(array_filter($auto_resultats, fn($r)=>$r['statut']==='incoherent'));
 
                     $result_optoplate = [
@@ -415,6 +422,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
                         'nb_incoherent'   => $nb_incoherent,
                         'jours_pose'      => $jours_pose,
                         'point_auto'      => $point_auto,
+                        'points_valides_auto' => $points_valides_auto,
                     ];
                     $incoh_msg = $nb_incoherent>0?" · ⚠️ $nb_incoherent site(s) avec incohérence plaques — coordinateur(s) notifié(s)":'';
                     $msg_optoplate = ['type'=>'success','text'=>"Import terminé : $nb_ok plaques importées.".($nb_err?" ($nb_err ignorées)":'').$incoh_msg];
@@ -949,7 +957,7 @@ include __DIR__ . '/../templates/header.php';
     <div class="irb-stat"><div class="irb-stat-val" style="color:#F87171"><?= $result_optoplate['nb_err'] ?></div><div class="irb-stat-lbl">Ignorées</div></div>
     <?php endif; ?>
     <?php if($result_optoplate['nb_valide_auto']>0): ?>
-    <div class="irb-stat"><div class="irb-stat-val" style="color:#059669"><?= $result_optoplate['nb_valide_auto'] ?></div><div class="irb-stat-lbl">Sites validés auto</div></div>
+    <div class="irb-stat"><div class="irb-stat-val" style="color:#059669"><?= $result_optoplate['nb_valide_auto'] ?></div><div class="irb-stat-lbl">Points validés auto</div></div>
     <?php endif; ?>
     <?php if(($result_optoplate['nb_incoherent']??0)>0): ?>
     <div class="irb-stat"><div class="irb-stat-val" style="color:#D97706"><?= $result_optoplate['nb_incoherent'] ?></div><div class="irb-stat-lbl">Sites incohérents</div></div>
@@ -971,6 +979,12 @@ include __DIR__ . '/../templates/header.php';
     <?php if ($pa['points']): ?><div><i class="ph ph-magic-wand" aria-hidden="true"></i> <strong>Points générés depuis OptoPlate :</strong> <?= (int)$pa['points'] ?> jour(s) mis à jour pour <?= h(implode(', ', $pa['sites'])) ?>.</div><?php endif; ?>
     <?php foreach ($pa['arretes'] as $x): ?><div style="color:#065F46"><i class="ph ph-check-circle" aria-hidden="true"></i> Génération automatique arrêtée : <?= h($x) ?>.</div><?php endforeach; ?>
     <?php foreach ($pa['erreurs'] as $x): ?><div style="color:#991B1B"><i class="ph ph-warning" aria-hidden="true"></i> <?= h($x) ?></div><?php endforeach; ?>
+  </div>
+  <?php endif; ?>
+  <?php $pv = $result_optoplate['points_valides_auto'] ?? null; if ($pv && ($pv['valides'] || $pv['erreurs'])): ?>
+  <div style="margin-top:12px;font-size:13px">
+    <?php if ($pv['valides']): ?><div style="color:#065F46"><i class="ph ph-check-circle" aria-hidden="true"></i> <strong>Points 18h validés automatiquement, sans écart :</strong> <?= h(implode(', ', $pv['valides'])) ?>.</div><?php endif; ?>
+    <?php foreach ($pv['erreurs'] as $x): ?><div style="color:#92400E"><i class="ph ph-warning" aria-hidden="true"></i> Sans écart mais laissé au superviseur : <?= h($x) ?></div><?php endforeach; ?>
   </div>
   <?php endif; ?>
   <?php if(!empty($result_optoplate['sites_inconnus'])): ?>

@@ -12,6 +12,7 @@
 require_once __DIR__ . '/../../includes/db.php';
 require_once __DIR__ . '/../../includes/session.php';
 require_once __DIR__ . '/../../includes/helpers.php';
+require_once __DIR__ . '/../../includes/point_validation.php';
 require_once __DIR__ . '/../../vendor/autoload.php';
 
 require_auth();
@@ -304,9 +305,10 @@ if ($np_conc + $np_usag > 0) {
 }
 
 // ── Ligne d'état de l'en-tête
+$valide_mot = pj_est_valide_auto($point) ? 'Validé automatiquement (aucun écart avec OptoPlate)' : 'Validé' . ($point['valideur'] ? ' par ' . $point['valideur'] : '');
 $quand = !empty($point['validated_at']) ? date('d/m/Y à H:i', strtotime($point['validated_at'])) : '';
 $etat_ligne = match ($point['statut']) {
-    'valide'                => 'Validé' . ($point['valideur'] ? ' par ' . $point['valideur'] : '') . ($quand ? " le $quand" : ''),
+    'valide'                => $valide_mot . ($quand ? " le $quand" : ''),
     'rejete'                => 'Modification demandée' . ($point['valideur'] ? ' par ' . $point['valideur'] : '') . ($quand ? " le $quand" : ''),
     'en_attente_validation' => 'En attente de la validation du superviseur',
     'brouillon'             => 'Brouillon, pas encore soumis',
@@ -603,7 +605,7 @@ $sp_com = trim((string)($point['commentaire_sans_production'] ?? ''));
 <?php else: ?>
 <table class="sign" style="margin-top:16px"><tr>
   <td style="width:50%">Coordinateur du site<?= $point['agent'] ? ' : ' . h($point['agent']) : '' ?><?= $cree_le ? ', saisi le ' . $cree_le : '' ?></td>
-  <td><?= $point['statut'] === 'valide' ? 'Validé' . ($point['valideur'] ? ' par ' . h($point['valideur']) : '') . ($quand ? ' le ' . h($quand) : '') : h($statut_mot) ?></td>
+  <td><?= $point['statut'] === 'valide' ? h($valide_mot) . ($quand ? ' le ' . h($quand) : '') : h($statut_mot) ?></td>
 </tr></table>
 <?php endif; ?>
 

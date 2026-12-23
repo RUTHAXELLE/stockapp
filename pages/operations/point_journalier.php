@@ -16,13 +16,8 @@ require_once __DIR__ . '/../../includes/optoplate_comparaison.php';
 require_once __DIR__ . '/../../includes/commande_bobines.php';
 require_once __DIR__ . '/../../includes/pmma_cartons.php';
 require_once __DIR__ . '/../../includes/commande_flux.php';
-
-// Comparaison OptoPlate disponible seulement une fois les deux migrations
-// jouées (colonnes de désactivation + justification/écart sur le point).
-function _pj_optoplate_comparaison_ok(): bool {
-    return db_colonne_existe('import_optoplate', 'type_desactivation')
-        && db_colonne_existe('op_points_journaliers', 'justification_superviseur');
-}
+// Contrôles, retrait du stock et validation (manuelle ou automatique).
+require_once __DIR__ . '/../../includes/point_validation.php';
 
 require_auth();
 require_permission('operations', 'can_read');
@@ -71,32 +66,10 @@ function _pj_endo_numero(): bool {
     return db_colonne_existe('op_endommagements', 'numero_consommable');
 }
 
-// Règle métier : un point ne part pas en validation sans films utilisés,
-// rivets posés ET PMMA utilisés. S'il manque du stock sur le site, le
-// coordinateur garde son point en brouillon (visible de lui seul) jusqu'au
-// réapprovisionnement, puis le complète.
-function _pj_elements_manquants(array $point): array {
-    // Journée sans production confirmée par le coordinateur (motif
-    // obligatoire) : point à zéro, dispensé de la règle — c'est le
-    // superviseur qui la confirme.
-    if (!empty($point['sans_production'])) return [];
-    $manque = [];
-    if ((int)db_fetch_value("SELECT COALESCE(SUM(films_utilises),0) FROM op_films_utilises WHERE point_id=?", [(int)$point['id']]) === 0)
-        $manque[] = 'films utilisés';
-    if ((int)($point['rivets_utilises'] ?? 0) === 0)
-        $manque[] = 'rivets posés';
-    if ((int)db_fetch_value("SELECT COALESCE(SUM(utilises),0) FROM op_pmma_utilises WHERE point_id=?", [(int)$point['id']]) === 0)
-        $manque[] = 'PMMA utilisés';
-    return $manque;
-}
 // Plaques réellement posées sur les duplicatas VP / camions
 // (sql/migration_duplicata_plaques*.sql) : 1 ou 2 par véhicule.
 function _pj_dup_plaques_ok(): bool {
     return db_colonne_existe('op_points_journaliers', 'plaques_vp_duplicata');
-}
-// Journée sans production (sql/migration_point_sans_production*.sql).
-function _pj_sans_prod_ok(): bool {
-    return db_colonne_existe('op_points_journaliers', 'sans_production');
 }
 const PJ_MOTIFS_SANS_PROD = [
     'jour_ferie'          => 'Jour férié',
@@ -115,174 +88,6 @@ function _pj_libelle_sans_prod(array $p): string {
 function _pj_msg_manquants(array $manque): string {
     return "Impossible : ce point ne comporte aucun " . implode(', ', $manque) . ". Un point doit contenir des films, des rivets et des PMMA. "
          . "S'il manque du stock sur le site, gardez le point en brouillon jusqu'à réception, puis modifiez-le pour compléter.";
-}
-
-// Remet dans le stock du site tout ce qu'un point avait retiré (films des
-// bobines, rivets, PMMA utilisés/endommagés/non conformes). Le stock est
-// déduit dès l'enregistrement, brouillon compris : on l'appelle avant de
-// réécrire un point modifié et avant de supprimer un brouillon.
-// $deja_remis : point rejeté, dont le rejet a déjà rendu films restants,
-// rivets et PMMA — on ne fait plus que décompter les compteurs « consommés »
-// des bobines, que le rejet ne touche pas, sans rien remettre une 2e fois.
-// $films_recomptes : point daté d'avant un inventaire de bobines validé du
-// site — ses films ne sont pas rendus aux bobines, le comptage en a déjà
-// tenu compte (cf. inv_bobines_recompte_apres()) ; rivets et PMMA, eux, si.
-function _pj_restaurer_stock(int $point_id, int $site_id, int $riv_gonfl, int $riv_eclate, bool $deja_remis = false, bool $films_recomptes = false): void {
-    $old_films = db_fetch_all("SELECT * FROM op_films_utilises WHERE point_id=?", [$point_id]);
-    foreach ($old_films as $of) {
-        $total_restore = (int)$of['films_utilises'] + (int)$of['films_endommages'];   // non conformes : jamais retirés
-        if ($total_restore > 0 && ($deja_remis || $films_recomptes)) {
-            db_query(
-                "UPDATE op_bobines SET
-                 films_utilises   = GREATEST(0, films_utilises   - ?),
-                 films_endommages = GREATEST(0, films_endommages - ?)
-                 WHERE id=?",
-                [(int)$of['films_utilises'], (int)$of['films_endommages'], (int)$of['bobine_id']]
-            );
-        } elseif ($total_restore > 0) {
-            db_query(
-                "UPDATE op_bobines SET
-                 films_utilises   = GREATEST(0, films_utilises   - ?),
-                 films_endommages = GREATEST(0, films_endommages - ?),
-                 films_restants   = films_restants + ?,
-                 statut = CASE WHEN statut='epuisee' AND films_restants + ? > 0 THEN 'en_cours' ELSE statut END
-                 WHERE id=?",
-                [(int)$of['films_utilises'], (int)$of['films_endommages'], $total_restore, $total_restore, (int)$of['bobine_id']]
-            );
-        }
-    }
-    if ($deja_remis) return;
-    // Garde-fou inventaire (rivets, PMMA) : comme les films, un point daté
-    // du jour d'un inventaire validé ou d'avant ne remet rien.
-    $date_pt = (string)db_fetch_value("SELECT date_point FROM op_points_journaliers WHERE id=?", [$point_id]);
-    if (inv_recompte_apres('inventaires_rivets', $site_id, $date_pt)) { $riv_gonfl = 0; $riv_eclate = 0; }
-    $pmma_recompte = inv_recompte_apres('inventaires_pmma', $site_id, $date_pt) !== null;
-    if ($riv_gonfl > 0)
-        db_query("UPDATE op_stock_rivets SET quantite = quantite + ? WHERE site_id=? AND type_rivet='gonflable'",
-            [$riv_gonfl, $site_id]);
-    if ($riv_eclate > 0)
-        db_query("UPDATE op_stock_rivets SET quantite = quantite + ? WHERE site_id=? AND type_rivet='eclate'",
-            [$riv_eclate, $site_id]);
-    $old_pmma = $pmma_recompte ? [] : db_fetch_all("SELECT * FROM op_pmma_utilises WHERE point_id=?", [$point_id]);
-    foreach ($old_pmma as $op_) {
-        $total_pm_restore = (int)$op_['utilises'] + (int)$op_['endommages'] + (int)($op_['non_conformes'] ?? 0);
-        if ($total_pm_restore > 0)
-            db_query("UPDATE stock_pmma_site SET quantite = quantite + ? WHERE site_id=? AND type_pmma=?",
-                [$total_pm_restore, $site_id, $op_['type_pmma']]);
-    }
-    // Cartons PMMA numérotés : ce que le point avait pris y retourne.
-    if (!$pmma_recompte) pmc_annuler_point($point_id, (int)(current_user()['id'] ?? 0) ?: null);
-}
-
-// ── RÈGLE DE STOCK (21/10/2026) : seul le point 18h VALIDÉ par le
-// superviseur retire du stock (films des bobines, rivets, PMMA). Brouillon,
-// point soumis, modification demandée, points 9h / 13h : aucun mouvement.
-// op_points_journaliers.stock_deduit :
-//   0 = rien n'est retiré ;
-//   1 = stock retiré par la validation 18h (règle actuelle) ;
-//   2 = retiré sous l'ancienne règle (dès l'enregistrement), posé par
-//       sql/migration_point_stock_validation.sql : ACQUIS DÉFINITIVEMENT.
-//       Le stock a depuis été recalé (validations GSB, imports EMUCI,
-//       inventaires) : le remettre gonflerait un stock juste. Ces points ne
-//       sont donc jamais remis en stock ni retirés une 2e fois.
-// Tant que la migration n'est pas passée, l'ancien fonctionnement reste actif.
-function _pj_regle_18h(): bool {
-    return db_colonne_existe('op_points_journaliers', 'stock_deduit');
-}
-
-// Retire du stock ce que contient un point (au moment de la validation
-// superviseur du point 18h). Vérifie d'abord que tout est disponible : rien
-// n'est retiré si un seul élément manque (Exception, à appeler dans une
-// transaction).
-function _pj_deduire_stock(array $point): void {
-    $point_id = (int)$point['id'];
-    $site_id  = (int)$point['site_id'];
-    $manques  = [];
-    // Garde-fou inventaire (vps) : un inventaire validé après la date du point
-    // a déjà recompté les bobines — seuls leurs compteurs de consommation
-    // bougent, films_restants n'est ni contrôlé ni retiré.
-    $films_recomptes = inv_bobines_recompte_apres($site_id, (string)$point['date_point']) !== null;
-
-    $films = db_fetch_all(
-        "SELECT fu.*, b.numero, b.films_restants, b.site_id AS bobine_site FROM op_films_utilises fu
-         JOIN op_bobines b ON b.id = fu.bobine_id WHERE fu.point_id=? FOR UPDATE", [$point_id]);
-    $besoin_bob = [];
-    foreach ($films as $f) {
-        $t = (int)$f['films_utilises'] + (int)$f['films_endommages'];   // non conformes : jamais retirés
-        $besoin_bob[(int)$f['bobine_id']] = ($besoin_bob[(int)$f['bobine_id']] ?? 0) + $t;
-    }
-    foreach ($films as $f) {
-        $b = (int)$f['bobine_id'];
-        if ((int)$f['bobine_site'] !== $site_id)
-            $manques[$b] = "bobine {$f['numero']} : elle n'appartient pas au site du point";
-        elseif (!$films_recomptes && isset($besoin_bob[$b]) && $besoin_bob[$b] > (int)$f['films_restants'])
-            $manques[$b] = "bobine {$f['numero']} : {$f['films_restants']} films restants, {$besoin_bob[$b]} demandés";
-    }
-    // Garde-fou inventaire (rivets, PMMA) : un inventaire validé daté du
-    // jour du point ou d'après a déjà compté cette consommation.
-    $riv_recomptes  = inv_recompte_apres('inventaires_rivets', $site_id, (string)$point['date_point']) !== null;
-    $pmma_recomptes = inv_recompte_apres('inventaires_pmma',   $site_id, (string)$point['date_point']) !== null;
-    $g = $riv_recomptes ? 0 : (int)($point['rivets_gonflables'] ?? 0);
-    $e = $riv_recomptes ? 0 : (int)($point['rivets_eclates'] ?? 0);
-    $stock_g = (int)(db_fetch_value("SELECT COALESCE(quantite,0) FROM op_stock_rivets WHERE site_id=? AND type_rivet='gonflable'", [$site_id]) ?? 0);
-    $stock_e = (int)(db_fetch_value("SELECT COALESCE(quantite,0) FROM op_stock_rivets WHERE site_id=? AND type_rivet='eclate'", [$site_id]) ?? 0);
-    if ($g > $stock_g) $manques[] = "rivets gonflables : $stock_g disponibles, $g demandés";
-    if ($e > $stock_e) $manques[] = "rivets éclatés : $stock_e disponibles, $e demandés";
-    $pmma = $pmma_recomptes ? [] : db_fetch_all("SELECT * FROM op_pmma_utilises WHERE point_id=?", [$point_id]);
-    foreach ($pmma as $pm) {
-        $t = (int)$pm['utilises'] + (int)$pm['endommages'] + (int)($pm['non_conformes'] ?? 0);
-        $dispo = (int)(db_fetch_value("SELECT COALESCE(quantite,0) FROM stock_pmma_site WHERE site_id=? AND type_pmma=?",
-                       [$site_id, $pm['type_pmma']]) ?? 0);
-        if ($t > $dispo) $manques[] = "PMMA {$pm['type_pmma']} : $dispo disponibles, $t demandés";
-    }
-    if ($manques)
-        throw new Exception("Stock insuffisant pour valider ce point : " . implode(' ; ', $manques)
-            . ". Le stock n'a pas été modifié — demandez une modification au coordinateur ou réapprovisionnez le site.");
-
-    foreach ($films as $f) {
-        $t = (int)$f['films_utilises'] + (int)$f['films_endommages'];   // non conformes : jamais retirés
-        if ($t <= 0) continue;
-        if ($films_recomptes) {
-            db_query("UPDATE op_bobines SET films_utilises = films_utilises + ?, films_endommages = films_endommages + ?,
-                      date_ouverture = COALESCE(date_ouverture, ?) WHERE id=?",
-                [(int)$f['films_utilises'], (int)$f['films_endommages'], $point['date_point'], (int)$f['bobine_id']]);
-            continue;
-        }
-        // statut AVANT films_restants : MySQL évalue les SET dans l'ordre
-        // avec les valeurs déjà modifiées (PostgreSQL avec les anciennes).
-        // Après le retrait, « films_restants - ? » passait sous zéro sur une
-        // colonne UNSIGNED (erreur 1690) dès qu'il restait moins de 2 × ? films.
-        db_query("UPDATE op_bobines SET
-                  statut = CASE WHEN films_restants - ? <= 0 THEN 'epuisee'
-                                WHEN statut = 'epuisee' THEN statut ELSE 'en_cours' END,
-                  films_utilises   = films_utilises + ?,
-                  films_endommages = films_endommages + ?,
-                  films_restants   = films_restants - ?,
-                  date_ouverture = COALESCE(date_ouverture, ?)
-                  WHERE id=?",
-            [$t, (int)$f['films_utilises'], (int)$f['films_endommages'], $t, $point['date_point'], (int)$f['bobine_id']]);
-    }
-    if ($g > 0) db_query("UPDATE op_stock_rivets SET quantite = quantite - ? WHERE site_id=? AND type_rivet='gonflable'", [$g, $site_id]);
-    if ($e > 0) db_query("UPDATE op_stock_rivets SET quantite = quantite - ? WHERE site_id=? AND type_rivet='eclate'", [$e, $site_id]);
-    foreach ($pmma as $pm) {
-        $t = (int)$pm['utilises'] + (int)$pm['endommages'] + (int)($pm['non_conformes'] ?? 0);
-        if ($t <= 0) continue;
-        // Cartons PMMA numérotés : reste des cartons ouverts, puis carton suivant.
-        pmc_consommer_point($point_id, $site_id, $pm['type_pmma'], $t, (int)(current_user()['id'] ?? 0) ?: null);
-        db_query("UPDATE stock_pmma_site SET quantite = quantite - ? WHERE site_id=? AND type_pmma=?",
-                 [$t, $site_id, $pm['type_pmma']]);
-    }
-    db_query("UPDATE op_points_journaliers SET stock_deduit=1 WHERE id=?", [$point_id]);
-}
-
-// Remet le stock d'un point dont le stock est retiré (stock_deduit = 1), puis
-// le marque non retiré. Sans effet sinon.
-function _pj_restaurer_si_deduit(array $point, bool $films_recomptes = false): bool {
-    if ((int)($point['stock_deduit'] ?? 0) !== 1) return false;   // 0 : rien à remettre ; 2 : acquis
-    _pj_restaurer_stock((int)$point['id'], (int)$point['site_id'],
-        (int)($point['rivets_gonflables'] ?? 0), (int)($point['rivets_eclates'] ?? 0), false, $films_recomptes);
-    db_query("UPDATE op_points_journaliers SET stock_deduit=0 WHERE id=?", [(int)$point['id']]);
-    return true;
 }
 
 // Commande que le site peut réceptionner et pas encore réceptionnée : le chef
@@ -1253,6 +1058,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
         if ($reaj = _pj_reajustement_a_traiter((int)$point['site_id'])) json_response(false, _pj_msg_reajustement($reaj));
         if ($pt_corr = _pj_point_a_corriger((int)$point['site_id'], $point_id)) json_response(false, _pj_msg_point_a_corriger($pt_corr));
         db_query("UPDATE op_points_journaliers SET statut='en_attente_validation' WHERE id=?", [$point_id]);
+        // Sans écart avec OptoPlate (import du jour déjà là) : validé tout de
+        // suite, le superviseur n'est pas sollicité. Si l'import n'est pas
+        // encore fait, c'est lui qui déclenchera la validation.
+        $auto = pj_valider_auto($point_id, (int)$user['id'], 'soumission');
+        if ($auto['valide']) json_response(true, 'Point validé automatiquement : aucun écart avec OptoPlate.');
         // Notifier le superviseur
         $notif_targets = db_fetch_all(
             "SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE r.slug IN ('admin','superadmin','superviseur_operation') AND u.actif=1"
@@ -1312,37 +1122,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
             $ecart_json = json_encode($comparaison);
         }
 
-        db_begin();
         try {
-            // Verrou sur le point puis relecture : deux validations simultanées
-            // (double clic, deux superviseurs) ne retirent le stock qu'une fois.
-            $verrou = db_fetch_one("SELECT statut" . (_pj_regle_18h() ? ", stock_deduit" : "") . " FROM op_points_journaliers WHERE id=? FOR UPDATE", [$point_id]);
-            if (!$verrou || !in_array($verrou['statut'], ['en_attente_validation', 'suivi'], true)) {
-                db_rollback();
-                json_response(false, 'Ce point vient d\'être traité par quelqu\'un d\'autre.');
-            }
-            if (isset($verrou['stock_deduit'])) $point['stock_deduit'] = $verrou['stock_deduit'];
-            // Règle 18h : la validation du point 18h retire le stock (une seule
-            // fois — un point enregistré avant la règle l'a déjà retiré). Les
-            // autres types ne retirent rien ; s'ils avaient retiré, on remet.
-            if (_pj_regle_18h()) {
-                if (($point['type_point'] ?? '') === 'point_18h') {
-                    if ((int)($point['stock_deduit'] ?? 0) === 0) _pj_deduire_stock($point);   // 1 ou 2 : déjà retiré
-                } else {
-                    _pj_restaurer_si_deduit($point);
-                }
-            }
-            db_query(
-                "UPDATE op_points_journaliers SET statut='valide',validated_by=?,validated_at=NOW()"
-                . (_pj_optoplate_comparaison_ok() ? ",justification_superviseur=?,ecart_optoplate=?" : "")
-                . " WHERE id=?",
-                _pj_optoplate_comparaison_ok()
-                    ? [$user['id'], $justification ?: null, $ecart_json, $point_id]
-                    : [$user['id'], $point_id]
-            );
-            db_commit();
+            pj_enregistrer_validation($point, (int)$user['id'], $justification, $ecart_json);
         } catch (Throwable $e) {
-            db_rollback();
             json_response(false, $e->getMessage());
         }
         // Notifier le coordinateur
@@ -2353,6 +2135,7 @@ $type_cfg = [
 ];
 foreach($points as $p):
   $sc  = $statut_cfg[$p['statut']] ?? ['bg'=>'#f3f4f6','col'=>'#374151','icon'=>'·','lbl'=>$p['statut']];
+  if (pj_est_valide_auto($p)) $sc['lbl'] = 'Validé automatiquement';
   $tc  = $type_cfg[$p['type_point']] ?? ['lbl'=>$p['type_point'],'bg'=>'#f3f4f6','col'=>'#374151'];
   $today = ($p['date_point'] === date('Y-m-d'));
   $veh = [];
@@ -4231,6 +4014,7 @@ async function viewPoint(id){
     'suivi':                {bg:'#f1f5f9',col:'#475569',icon:'📊',lbl:'Suivi'},
     'rejete':               {bg:'#fee2e2',col:'#991b1b',icon:'✏️',lbl:'Modif. demandée'},
   };
+  try { if (p.statut === 'valide' && p.ecart_optoplate && JSON.parse(p.ecart_optoplate).validation_auto) statutCfg.valide.lbl = 'Validé automatiquement'; } catch (e) {}
   const typeLbl={'point_9h':'Point 9h','point_13h':'Point 13h','point_18h':'Point 18h — Final','final':'Final','intermediaire':'Intermédiaire'};
   const sc = statutCfg[p.statut]||{bg:'#f3f4f6',col:'#374151',icon:'·',lbl:p.statut};
   const dateStr = new Date(p.date_point).toLocaleDateString('fr-FR',{weekday:'long',day:'2-digit',month:'long',year:'numeric'});
@@ -4541,7 +4325,7 @@ function validerPointCoord(id){
   });
 }
 function soumettrePoint(id){
-  if(!confirm('Soumettre ce point 18h au superviseur pour validation ?'))return;
+  if(!confirm("Soumettre ce point 18h pour validation ?\n\nSans écart avec OptoPlate, il est validé automatiquement et ne pourra plus être modifié. Sinon, le superviseur le vérifie."))return;
   ap({action:'soumettre_point',point_id:id}).then(d=>{
     toast(d.message,d.success?'success':'danger');
     if(d.success)setTimeout(()=>location.reload(),800);
