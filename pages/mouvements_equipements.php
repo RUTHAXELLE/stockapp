@@ -16,6 +16,142 @@ $user        = current_user();
 $page_title  = 'Historique des mouvements';
 $active_page = 'mouvements_equipements';
 
+// ── BON DE TRANSFERT DE MATÉRIEL (PDF) d'un mouvement : le document qui
+//    accompagne l'équipement d'un site à l'autre et que l'expéditeur, le
+//    transporteur et le réceptionnaire signent.
+// Un même transfert (réception d'une commande, affectation en lot) crée un
+// mouvement par équipement. Sont du même transfert : même type, même
+// provenance, même destination, même personne attribuée, même auteur, même
+// observation, enregistrés à moins de 2 minutes d'intervalle.
+const MOUV_MEME_TRANSFERT = "m2.type = me.type
+    AND m2.site_source_id <=> me.site_source_id
+    AND m2.site_dest_id   <=> me.site_dest_id
+    AND m2.user_dest_id   <=> me.user_dest_id
+    AND m2.created_by     <=> me.created_by
+    AND COALESCE(m2.notes,'') = COALESCE(me.notes,'')
+    AND m2.created_at BETWEEN me.created_at - INTERVAL 2 MINUTE AND me.created_at + INTERVAL 2 MINUTE";
+
+if (isset($_GET['bon_transfert'])) {
+    $m = db_fetch_one(
+        "SELECT me.*, e.numero_serie_interne, e.numero_serie_origine, e.marque, e.modele, e.etat,
+                COALESCE(n.libelle,'—') AS type_equip,
+                s1.nom AS site_source, s2.nom AS site_dest,
+                CONCAT(u.prenom,' ',u.nom) AS agent, CONCAT(ud.prenom,' ',ud.nom) AS user_dest
+         FROM mouvements_equipements me
+         JOIN equipements e ON e.id=me.equipement_id
+         LEFT JOIN nomenclatures n ON n.id=e.nomenclature_id
+         LEFT JOIN sites s1 ON s1.id=me.site_source_id
+         LEFT JOIN sites s2 ON s2.id=me.site_dest_id
+         LEFT JOIN users u  ON u.id=me.created_by
+         LEFT JOIN users ud ON ud.id=me.user_dest_id
+         WHERE me.id=?", [(int)$_GET['bon_transfert']]);
+    if (!$m) { http_response_code(404); exit('Mouvement introuvable.'); }
+    $items = [$m];
+    if (!empty($_GET['groupe'])) {
+        $items = db_fetch_all(
+            "SELECT e.numero_serie_interne, e.numero_serie_origine, e.marque, e.modele, e.etat,
+                    COALESCE(n.libelle,'—') AS type_equip, m2.id
+             FROM mouvements_equipements me
+             JOIN mouvements_equipements m2 ON " . MOUV_MEME_TRANSFERT . "
+             JOIN equipements e ON e.id = m2.equipement_id
+             LEFT JOIN nomenclatures n ON n.id = e.nomenclature_id
+             WHERE me.id = ?
+             ORDER BY n.libelle, e.numero_serie_interne", [(int)$m['id']]) ?: [$m];
+    }
+    _bon_transfert_pdf($m, $items);
+}
+
+function _bon_transfert_pdf(array $m, array $items): void {
+    $autoload = __DIR__ . '/../vendor/autoload.php';
+    if (!file_exists($autoload)) { header('Content-Type: text/plain'); echo 'Dompdf non installé.'; exit; }
+    require_once $autoload;
+    $e = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+    $groupe = count($items) > 1;
+    $ref_id = $groupe ? min(array_map('intval', array_column($items, 'id'))) : (int)$m['id'];
+    $num   = ($groupe ? 'BTG-' : 'BT-') . date('Ymd', strtotime($m['created_at'])) . '-' . str_pad((string)$ref_id, 5, '0', STR_PAD_LEFT);
+    $date  = date('d/m/Y à H:i', strtotime($m['created_at']));
+    $types = ['entree' => 'Entrée', 'sortie' => 'Sortie', 'transfert' => 'Transfert', 'reforme' => 'Réforme', 'maintenance' => 'Maintenance',
+              'hs' => 'Hors service', 'utilisation' => 'Mise en utilisation', 'epuise' => 'Épuisé'];
+    $type  = $types[$m['type']] ?? ucfirst((string)$m['type']);
+    $etats = ['neuf' => 'Neuf', 'bon' => 'Bon', 'usage' => 'Usagé', 'endommage' => 'Endommagé', 'hs' => 'Hors service'];
+    $source = $m['site_source'] ?: ($m['type'] === 'entree' ? 'Stock central' : '-');
+    $dest   = $m['site_dest'] ?: ($m['type'] === 'sortie' || $m['type'] === 'reforme' ? 'Sortie du parc' : 'Stock central');
+
+    $th = "background:#06033A;color:white;padding:8px 9px;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;border:1px solid #1a1060";
+    $td = "padding:8px 9px;border:1px solid #d1d5db;vertical-align:middle";
+    $info = fn(string $k, string $v, string $w = '33%') => "<td width='$w' style='background:#f8f9fa;border:1px solid #e2e8f0;padding:8px 12px'>
+        <div style='font-size:9px;text-transform:uppercase;color:#888;font-weight:bold;letter-spacing:.5px'>$k</div>
+        <div style='font-size:12px;font-weight:bold;color:#06033A;margin-top:3px'>$v</div></td>";
+    $case = fn(string $titre, string $nom) => "<td width='33%' style='border:1.5px solid #1B75BC;padding:12px 14px;vertical-align:top'>
+        <div style='font-size:11px;font-weight:bold;color:#06033A;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:10px'>$titre</div>
+        <div style='font-size:9px;color:#888'>Nom :</div>" . ($nom !== ''
+            ? "<div style='font-size:12px;font-weight:700;color:#06033A;margin-bottom:8px'>" . $e($nom) . "</div>"
+            : "<div style='border-bottom:1px solid #ccc;height:18px;margin-bottom:8px'></div>") . "
+        <div style='font-size:9px;color:#888'>Date et heure :</div><div style='border-bottom:1px solid #ccc;height:18px;margin-bottom:8px'></div>
+        <div style='font-size:9px;color:#888'>Signature :</div><div style='height:44px'></div></td>";
+    $lignes = ''; $i = 0;
+    foreach ($items as $it) {
+        $bg = ++$i % 2 ? '#ffffff' : '#f0f4ff';
+        $materiel = trim(($it['marque'] ?? '') . ' ' . ($it['modele'] ?? ''));
+        $lignes .= "<tr>
+        <td style='background:$bg;$td;text-align:center;color:#555'>$i</td>
+        <td style='background:$bg;$td;font-family:Courier;font-weight:bold'>" . $e($it['numero_serie_interne']) . "</td>
+        <td style='background:$bg;$td'><strong>" . $e($it['type_equip']) . "</strong></td>
+        <td style='background:$bg;$td'>" . $e($materiel ?: '-') . "</td>
+        <td style='background:$bg;$td;font-family:Courier'>" . $e($it['numero_serie_origine'] ?: '-') . "</td>
+        <td style='background:$bg;$td;text-align:center'>" . $e($etats[$it['etat']] ?? ($it['etat'] ?: '-')) . "</td>
+        <td style='background:$bg;$td;width:55px'></td>
+      </tr>";
+    }
+    $notes = trim((string)($m['notes'] ?? ''));
+
+    $html = "<!DOCTYPE html><html><head><meta charset='UTF-8'><title>" . $e($num) . "</title>
+    <style>@page { margin: 1.5cm 1.5cm 2cm 1.5cm; } * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: Helvetica, Arial, sans-serif; font-size: 11px; color: #1a1a2e; }</style></head><body>
+    <table width='100%' style='border-collapse:collapse;background-color:#06033A'><tr>
+      <td style='padding:14px 18px;vertical-align:middle;width:110px'><div style='background:white;border-radius:6px;padding:5px 8px;display:inline-block'>" . pdf_logo_img('38px') . "</div></td>
+      <td style='padding:14px 18px;vertical-align:middle'>
+        <div style='color:white;font-size:17px;font-weight:bold'>BON DE TRANSFERT DE MATÉRIEL</div>
+        <div style='color:rgba(255,255,255,0.65);font-size:10px;margin-top:3px'>Express Multiservices CI &mdash; EMUCI &nbsp;|&nbsp; Mouvement : " . $e($type) . "</div></td>
+      <td align='right' style='padding:14px 18px;vertical-align:middle'><div style='color:#00AEEF;font-size:16px;font-weight:bold;letter-spacing:1px'>" . $e($num) . "</div></td>
+    </tr></table>
+    <div style='height:5px;background-color:#1B75BC;margin-bottom:16px'></div>
+    <table width='100%' style='border-collapse:collapse;margin-bottom:14px'>
+      <tr>" . $info('Provenance', $e($source)) . $info('Destination', $e($dest)) . $info('Date du mouvement', $date) . "</tr>
+      <tr>" . $info('Enregistré par', $e(trim((string)$m['agent']) ?: 'Système')) . $info('Attribué à', $e(trim((string)$m['user_dest']) ?: '-')) . $info('Type de mouvement', $e($type)) . "</tr>
+    </table>"
+    . ($notes !== '' ? "<div style='background:#f0f7ff;border:1px solid #bfdbfe;padding:9px 13px;margin-bottom:14px'>
+        <div style='font-size:9px;text-transform:uppercase;color:#1D4ED8;font-weight:700;letter-spacing:.5px;margin-bottom:4px'>Observations</div>
+        <div style='font-size:11px'>" . nl2br($e($notes)) . "</div></div>" : '') . "
+    <table width='100%' style='border-collapse:collapse;margin-bottom:12px'>
+      <thead><tr>
+        <th style='$th;text-align:center;width:24px'>#</th>
+        <th style='$th;text-align:left'>N° interne</th><th style='$th;text-align:left'>Désignation</th>
+        <th style='$th;text-align:left'>Marque / modèle</th><th style='$th;text-align:left'>N° série fabricant</th>
+        <th style='$th;text-align:center'>État</th><th style='$th;text-align:center'>Reçu</th>
+      </tr></thead>
+      <tbody>$lignes</tbody>
+    </table>
+    <div style='font-size:11px;font-weight:bold;color:#06033A;text-align:right;margin-bottom:8px'>Total : " . count($items) . " équipement(s)</div>
+    <div style='font-size:9px;color:#666;margin-bottom:6px'>À l'arrivée, le réceptionnaire contrôle le matériel (numéros et état), coche la colonne « Reçu » et signe ce bon.</div>
+    <table width='100%' style='border-collapse:separate;border-spacing:10px 0;margin-top:22px'><tr>"
+      . $case('Remis par (' . $e($source) . ')', '')
+      . $case('Transporteur', '')
+      . $case('Reçu par (' . $e($dest) . ')', trim((string)$m['user_dest'])) . "
+    </tr></table>
+    </body></html>";
+
+    $options = new \Dompdf\Options();
+    $options->set('defaultFont', 'Helvetica');
+    $options->set('isRemoteEnabled', false);
+    $dompdf = new \Dompdf\Dompdf($options);
+    $dompdf->loadHtml($html);
+    $dompdf->setPaper('A4', 'portrait');
+    $dompdf->render();
+    $dompdf->stream($num . '.pdf', ['Attachment' => false]);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && is_ajax()) {
     header('Content-Type: application/json');
     $action = $_POST['action'] ?? '';
@@ -85,7 +221,8 @@ $mouvements = db_fetch_all(
     "SELECT me.*, e.numero_serie_interne, COALESCE(n.libelle,'—') AS type_equip,
             s1.nom AS site_source, s2.nom AS site_dest,
             CONCAT(u.prenom,' ',u.nom) AS agent,
-            CONCAT(ud.prenom,' ',ud.nom) AS user_dest
+            CONCAT(ud.prenom,' ',ud.nom) AS user_dest,
+            (SELECT COUNT(*) FROM mouvements_equipements m2 WHERE " . MOUV_MEME_TRANSFERT . ") AS nb_transfert
      FROM mouvements_equipements me
      JOIN equipements e ON e.id=me.equipement_id
      LEFT JOIN nomenclatures n ON n.id=e.nomenclature_id
@@ -117,6 +254,8 @@ include __DIR__ . '/../templates/header.php';
 .mouv-detail{font-size:12px;color:var(--muted);margin-top:2px}
 .mouv-date{font-size:12px;color:var(--muted);white-space:nowrap}
 .mouv-scroll{max-height:600px;overflow-y:auto}
+/* Téléphone : la date et les boutons passent sous le détail du mouvement. */
+@media (max-width:768px){.mouv-row{flex-wrap:wrap;gap:8px 10px}.mouv-info{flex:1 1 calc(100% - 130px);min-width:0}.mouv-date{flex:1 1 100%}}
 
 .modal-overlay{display:none;position:fixed;inset:0;z-index:500;background:rgba(13,31,53,.5);backdrop-filter:blur(4px);align-items:center;justify-content:center}
 .modal-overlay.open{display:flex}
@@ -180,6 +319,10 @@ include __DIR__ . '/../templates/header.php';
         <div class="mouv-detail">par <?= h($m['agent'] ?? 'Système') ?></div>
       </div>
       <div class="mouv-date"><?= fmt_datetime($m['created_at']) ?></div>
+      <a class="btn btn-secondary btn-sm" href="mouvements_equipements.php?bon_transfert=<?= (int)$m['id'] ?>" target="_blank" rel="noopener" title="Bon de transfert de matériel (PDF)" aria-label="Bon de transfert de matériel (PDF)"><i class="ph ph-file-pdf" aria-hidden="true"></i> Bon</a>
+      <?php if((int)$m['nb_transfert'] > 1): ?>
+      <a class="btn btn-secondary btn-sm" href="mouvements_equipements.php?bon_transfert=<?= (int)$m['id'] ?>&amp;groupe=1" target="_blank" rel="noopener" title="Bon groupé : les <?= (int)$m['nb_transfert'] ?> équipements de ce transfert sur une seule feuille" aria-label="Bon groupé de <?= (int)$m['nb_transfert'] ?> équipements (PDF)"><i class="ph ph-files" aria-hidden="true"></i> Groupé (<?= (int)$m['nb_transfert'] ?>)</a>
+      <?php endif; ?>
       <?php if(can('affectations','can_update') && in_array($m['type'],['entree','transfert'])): ?>
       <button class="btn btn-secondary btn-sm" onclick="openRetour(<?= (int)$m['equipement_id'] ?>,<?= htmlspecialchars(json_encode((string)$m['numero_serie_interne']), ENT_QUOTES) ?>)" title="Retour stock">↩</button>
       <?php endif; ?>
