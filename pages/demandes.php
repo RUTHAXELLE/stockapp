@@ -285,17 +285,14 @@ if ($fSearch) {
 }
 $mes = $detail ? [] : db_fetch_all(
     "SELECT d.id, d.numero, d.type_code, d.statut, d.created_at, d.etape_actuelle,
+            d.workflow_snapshot, d.traite_it,
             CONCAT(u.prenom,' ',u.nom) AS demandeur_nom
      FROM di_demandes d JOIN users u ON u.id = d.demandeur_id
      WHERE $where ORDER BY d.created_at DESC",
     $params
 );
 $type_labels = [];
-$wf_cache    = [];
-foreach (di_types_actifs() as $t) {
-    $type_labels[$t['code']] = $t['label'];
-    $wf_cache[$t['code']]    = json_decode($t['workflow'] ?? '[]', true) ?: [];
-}
+foreach (di_types_actifs() as $t) $type_labels[$t['code']] = $t['label'];
 
 // ── Mini-dashboard (vue liste uniquement)
 $di_stats = ['en_attente'=>0,'en_cours'=>0,'approuve'=>0,'rejete'=>0,'brouillon'=>0];
@@ -337,6 +334,18 @@ include __DIR__ . '/../templates/header.php';
   .di-tbl th{text-align:left;padding:12px 16px;font-size:12px;color:var(--muted,#7f8c8d);background:var(--input,#f8fafc)}
   .di-tbl td{padding:13px 16px;border-top:1px solid var(--border,#eef2f7);font-size:14px}
   .di-tbl tr:hover td{background:var(--input,#f8fafc)}
+  /* Statut et étape : une étiquette longue se replie dans son cadre, sans
+     élargir le tableau ; une courte tient sur une ligne dès que l'écran a
+     la largeur du tableau. */
+  .di-tbl td:nth-child(5) span,.di-tbl td:nth-child(6) span{display:inline-block;line-height:1.35}
+  @media(min-width:769px){
+    .di-tbl th,.di-tbl td{padding-left:12px;padding-right:12px}
+  }
+  @media(min-width:1280px){
+    .di-tbl td:nth-child(5) span,.di-tbl td:nth-child(6) span{width:max-content;box-sizing:border-box}
+    .di-tbl td:nth-child(5) span{max-width:124px}
+    .di-tbl td:nth-child(6) span{max-width:146px}
+  }
   .di-empty{text-align:center;padding:50px 20px;color:var(--muted,#7f8c8d)}
   .di-card{background:var(--card,#fff);border:1.5px solid var(--border,#e2e8f0);border-radius:16px;padding:24px;margin-bottom:18px}
   .di-steps{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
@@ -615,9 +624,12 @@ include __DIR__ . '/../templates/header.php';
       <tbody>
       <?php $rang = 0; foreach ($mes as $m): $rang++;
         $url = APP_URL.'/pages/demandes.php?id='.(int)$m['id'];
-        $wf  = $wf_cache[$m['type_code']] ?? [];
+        // Circuit figé à la soumission, comme sur la fiche de la demande.
+        $m['workflow_snapshot'] = json_decode($m['workflow_snapshot'] ?? '[]', true) ?: [];
+        $wf  = di_workflow_of($m);
         $idx = (int)($m['etape_actuelle'] ?? 0);
         if ($m['statut'] === 'approuve')            $etape_lbl = 'Approuvée';
+        elseif (di_statut_effectif($m) === 'traite') $etape_lbl = 'Traitée';
         elseif ($m['statut'] === 'approuve_traitement') $etape_lbl = 'Traitement IT';
         elseif ($m['statut'] === 'rejete')   $etape_lbl = 'Rejetée';
         elseif ($m['statut'] === 'brouillon') $etape_lbl = 'Brouillon';
