@@ -92,6 +92,8 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
             'site_nom'       => $site_nom ?: '—',
             'departement_nom'=> $departement_nom ?: '—',
             'etape_label'    => $feb['workflow_snapshot'][(int)$feb['etape_actuelle']]['label'] ?? '',
+            'visas'          => ach_visas_precedents($feb),
+            'sans_n1'        => !$feb['n1_user_id'],
             'lots'           => $lots,
             // Proforma de chaque offre : lien de consultation, pas le nom
             // du fichier rangé.
@@ -386,6 +388,9 @@ include __DIR__ . '/../../templates/header.php';
 .lot-hdr{padding:10px 14px;background:#fff7ed;border-bottom:1px solid #fed7aa;font-family:monospace;font-weight:800;color:#B45309;font-size:13px}
 .ach-badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700}
 .badge-retenue{background:#D1FAE5;color:#065F46}
+.visa-decision{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;background:#E2E8F0;color:#334155}
+.visa-decision.ok{background:#D1FAE5;color:#065F46}
+.visa-decision.refus{background:#FEE2E2;color:#991B1B}
 .visa-pieces{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .ach-fg{margin:14px 0}
 .ach-fg label{display:block;font-size:12px;font-weight:700;color:#374151;margin-bottom:5px}
@@ -410,6 +415,14 @@ include __DIR__ . '/../../templates/header.php';
       <div><div class="visa-lbl">Étape</div><div class="visa-val" id="mv-etape"></div></div>
       <div><div class="visa-lbl">Montant total</div><div class="visa-val big" id="mv-montant"></div></div>
       <div style="grid-column:1/-1"><div class="visa-lbl">Objet</div><div class="visa-val" id="mv-objet"></div></div>
+    </div>
+
+    <div class="visa-lbl">Validations avant la vôtre</div>
+    <div style="overflow-x:auto;margin-bottom:18px">
+    <table class="ach-table">
+      <thead><tr><th>Étape</th><th>Nom</th><th>Décision</th><th>Date</th><th>Commentaire</th></tr></thead>
+      <tbody id="mv-visas"></tbody>
+    </table>
     </div>
 
     <div class="visa-lbl">Budget du département, par famille</div>
@@ -518,6 +531,17 @@ function mvOuvrir(febId) {
     document.getElementById('mv-objet').textContent = d.feb.objet;
     document.getElementById('mv-commentaire').value = '';
     document.getElementById('mv-err').style.display = 'none';
+
+    document.getElementById('mv-visas').innerHTML =
+      (d.sans_n1 ? '<tr><td>Supérieur hiérarchique</td><td colspan="4" style="color:var(--muted)">Aucun supérieur désigné : demande transmise directement aux Achats.</td></tr>' : '')
+      + (d.visas || []).map(v => `
+      <tr>
+        <td>${esc(v.etape)}</td>
+        <td style="font-weight:700">${esc(v.nom)}</td>
+        <td><span class="visa-decision ${esc(v.etat)}">${esc(v.decision)}</span></td>
+        <td style="white-space:nowrap">${esc(v.date)}</td>
+        <td>${esc(v.commentaire || '—')}</td>
+      </tr>`).join('');
 
     document.getElementById('mv-budget').innerHTML = (d.budget || []).map(b => `
       <tr>

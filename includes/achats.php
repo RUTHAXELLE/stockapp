@@ -1701,6 +1701,36 @@ function ach_admin_reouvrir_validation(int $feb_id, array $user): bool {
     return true;
 }
 
+// ── Qui s'est déjà prononcé sur une FEB, dans l'ordre : supérieur
+//    hiérarchique, Achats (présentation du dossier), signataires du circuit.
+//    Lu dans l'historique et non dans les signatures : celles-ci sont vidées
+//    à chaque relance du circuit, un rejet suivi d'une reprise n'y figure
+//    plus. Les visas d'un circuit relancé depuis sont rendus « annule ».
+//    $feb : décodée par ach_feb_decode().
+function ach_visas_precedents(array $feb): array {
+    $hist = array_values($feb['historique']);
+    $dernier_lancement = -1;
+    foreach ($hist as $i => $h) if (($h['action'] ?? '') === 'lancement_validation') $dernier_lancement = $i;
+    $out = [];
+    foreach ($hist as $i => $h) {
+        $ancien = $i < $dernier_lancement;
+        [$etape, $decision, $etat] = match ($h['action'] ?? '') {
+            'endosse_n1' => ['Supérieur hiérarchique', 'Endossée', 'ok'],
+            'rejete_n1'  => ['Supérieur hiérarchique', 'Refusée', 'refus'],
+            'lancement_validation' => ['Service Achats', $ancien ? 'Dossier présenté, circuit relancé depuis' : 'Dossier présenté', $ancien ? 'annule' : 'info'],
+            'valide'     => [$h['etape'] ?? 'Visa', $ancien ? 'Validée, circuit relancé depuis' : 'Validée', $ancien ? 'annule' : 'ok'],
+            'rejete'     => [$h['etape'] ?? 'Visa', 'Rejetée', 'refus'],
+            default      => [null, null, null],
+        };
+        if ($etape === null) continue;
+        $out[] = [
+            'etape' => $etape, 'decision' => $decision, 'etat' => $etat, 'nom' => trim($h['nom'] ?? '') ?: '—',
+            'date'  => !empty($h['date']) ? fmt_datetime($h['date']) : '—', 'commentaire' => trim($h['commentaire'] ?? ''),
+        ];
+    }
+    return $out;
+}
+
 // ── FEB que CET utilisateur peut viser — même principe que di_a_valider().
 function ach_a_viser(array $user): array {
     $uid   = (int)$user['id'];

@@ -89,7 +89,7 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
              LEFT JOIN users u ON u.id = f.demandeur_id
              LEFT JOIN sites s ON s.id = f.site_id
              LEFT JOIN users a ON a.id = f.acheteur_id
-             WHERE f.id=? AND f.statut IN ('soumise','prise_en_charge','en_validation')",
+             WHERE f.id=? AND f.statut IN ('soumise','prise_en_charge','en_validation','rejetee')",
             [$feb_id]
         );
         if (!$feb) json_response(false, 'FEB introuvable.');
@@ -155,6 +155,19 @@ $mes_feb = db_fetch_all(
     array_merge([$uid], $params)
 );
 
+// Section 3 bis — les miennes, rejetées par un signataire : à reprendre et
+// corriger. Sans elle, la FEB disparaissait de l'écran au rejet et rien ne
+// menait plus au bouton « Reprendre » de feb_traitement.php.
+$rejetees = db_fetch_all(
+    "$select_base, f.motif_rejet, f.etape_rejet, f.workflow_snapshot
+     FROM feb f
+     LEFT JOIN users u ON u.id = f.demandeur_id
+     LEFT JOIN sites s ON s.id = f.site_id
+     WHERE f.statut='rejetee' AND f.acheteur_id = ? $whereSql
+     ORDER BY f.urgence DESC, f.date_soumission ASC",
+    array_merge([$uid], $params)
+);
+
 // Section 4 — en circuit de validation, réservée à l'administration : la
 // seule action possible ici est la réouverture d'urgence (Bloc 5, RG-12).
 $en_validation = $is_admin ? db_fetch_all(
@@ -193,6 +206,11 @@ foreach ($mes_feb as &$f) {
     $f['anciennete_h'] = ach_anciennete_heures_ouvrees($f['date_soumission']);
 }
 unset($f);
+foreach ($rejetees as &$f) {
+    $f['anciennete_h'] = ach_anciennete_heures_ouvrees($f['date_soumission']);
+    $f['etape_rejet_lbl'] = (json_decode($f['workflow_snapshot'] ?? '[]', true) ?: [])[(int)$f['etape_rejet']]['label'] ?? '';
+}
+unset($f);
 foreach ($en_validation as &$f) {
     $f['anciennete_h'] = ach_anciennete_heures_ouvrees($f['date_lancement_validation'] ?? $f['date_soumission']);
 }
@@ -202,7 +220,7 @@ $sites_list  = db_fetch_all("SELECT id, nom FROM sites WHERE actif=1 ORDER BY no
 $demandeurs  = db_fetch_all(
     "SELECT DISTINCT u.id, CONCAT(u.prenom,' ',u.nom) AS nom
      FROM feb f JOIN users u ON u.id = f.demandeur_id
-     WHERE f.statut IN ('soumise','prise_en_charge') ORDER BY nom"
+     WHERE f.statut IN ('soumise','prise_en_charge','rejetee') ORDER BY nom"
 );
 $_ids_acheteurs = $is_admin ? users_fonction(FONCTION_ACHETEUR) : [];
 $acheteurs_possibles = $_ids_acheteurs ? db_fetch_all(
@@ -226,7 +244,7 @@ $fragmentUrl = APP_URL . '/pages/achats/file_attente.php?' . implode('&', array_
 //    déclarations de fonction top-level avant d'exécuter le script — donc
 //    disponible ici malgré l'ordre d'apparition dans le fichier.
 if (is_ajax() && ($_GET['fragment'] ?? '') === '1') {
-    ach_fa_render_zone($total_attente, $plus_ancienne, $anciennete_max, $a_prendre, $prises_autres, $mes_feb, $en_validation, $is_admin);
+    ach_fa_render_zone($total_attente, $plus_ancienne, $anciennete_max, $a_prendre, $prises_autres, $mes_feb, $rejetees, $en_validation, $is_admin);
     exit;
 }
 
@@ -318,6 +336,7 @@ function ach_fa_render_section(string $titre, array $feb_list, string $mode, boo
             <th>Numéro</th><th>Objet</th><th>Demandeur</th><th>Site</th>
             <th>Urgence</th><th>Lignes</th><th>Ancienneté</th>
             <?php if ($mode === 'autres'): ?><th>Pris par</th><?php endif; ?>
+            <?php if ($mode === 'rejetees'): ?><th>Rejetée par</th><th>Motif</th><?php endif; ?>
             <th>Actions</th>
           </tr></thead>
           <tbody>
@@ -334,6 +353,7 @@ function ach_fa_render_section(string $titre, array $feb_list, string $mode, boo
               <td><?= (int)$f['nb_lignes'] ?></td>
               <td><?= fmt_number((float)$f['anciennete_h'], 1) ?> h</td>
               <?php if ($mode === 'autres'): ?><td><?= h($f['acheteur_nom'] ?: '—') ?></td><?php endif; ?>
+              <?php if ($mode === 'rejetees'): ?><td><?= h($f['etape_rejet_lbl'] ?: '—') ?></td><td style="color:#991B1B"><?= h($f['motif_rejet'] ?: '—') ?></td><?php endif; ?>
               <td class="ach-actions">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="faConsulter(<?= $f['id'] ?>)">Voir</button>
                 <?php if ($mode === 'a_prendre'): ?>
@@ -341,6 +361,8 @@ function ach_fa_render_section(string $titre, array $feb_list, string $mode, boo
                 <?php elseif ($mode === 'mine'): ?>
                   <a href="feb_traitement.php?id=<?= $f['id'] ?>" class="btn btn-primary btn-sm">Traiter</a>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="faRestituer(<?= $f['id'] ?>)">Restituer</button>
+                <?php elseif ($mode === 'rejetees'): ?>
+                  <a href="feb_traitement.php?id=<?= $f['id'] ?>" class="btn btn-primary btn-sm">Corriger</a>
                 <?php elseif ($mode === 'autres' && $is_admin): ?>
                   <button type="button" class="btn btn-secondary btn-sm" onclick="faReattribuerOuvrir(<?= $f['id'] ?>)">Réattribuer</button>
                 <?php elseif ($mode === 'en_validation'): ?>
@@ -361,7 +383,7 @@ function ach_fa_render_section(string $titre, array $feb_list, string $mode, boo
 // ── KPI + les 4 sections, tout ce que le rafraîchissement live doit
 //    reproduire à l'identique (cf. l'appel en fragment plus haut dans le
 //    fichier). Un seul point de vérité pour les deux usages.
-function ach_fa_render_zone(int $total_attente, ?string $plus_ancienne, float $anciennete_max, array $a_prendre, array $prises_autres, array $mes_feb, array $en_validation, bool $is_admin): void {
+function ach_fa_render_zone(int $total_attente, ?string $plus_ancienne, float $anciennete_max, array $a_prendre, array $prises_autres, array $mes_feb, array $rejetees, array $en_validation, bool $is_admin): void {
     ?>
     <div class="ach-kpi">
       <div class="ach-kpi-item">
@@ -374,6 +396,7 @@ function ach_fa_render_zone(int $total_attente, ?string $plus_ancienne, float $a
       </div>
     </div>
     <?php
+    if ($rejetees) ach_fa_render_section('Rejetées, à corriger', $rejetees, 'rejetees', $is_admin);
     ach_fa_render_section('À prendre en charge', $a_prendre, 'a_prendre', $is_admin);
     ach_fa_render_section('Prises en charge', $prises_autres, 'autres', $is_admin);
     ach_fa_render_section('Les miennes', $mes_feb, 'mine', $is_admin);
@@ -384,7 +407,7 @@ function ach_fa_render_zone(int $total_attente, ?string $plus_ancienne, float $a
 ?>
 
 <div id="fa-live-zone">
-<?php ach_fa_render_zone($total_attente, $plus_ancienne, $anciennete_max, $a_prendre, $prises_autres, $mes_feb, $en_validation, $is_admin); ?>
+<?php ach_fa_render_zone($total_attente, $plus_ancienne, $anciennete_max, $a_prendre, $prises_autres, $mes_feb, $rejetees, $en_validation, $is_admin); ?>
 </div>
 
 <!-- MODALE consultation (lecture seule) -->
