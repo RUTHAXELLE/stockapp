@@ -157,7 +157,7 @@ function _doublon_numero_serie(string $nsi, string $nse, int $sauf_id, int $nom_
 // pages/import_emuci.php : plus simple qu'un fetch+FormData+JSON pour un
 // fichier, et permet d'afficher un rapport d'erreurs détaillé après
 // rechargement plutôt qu'un toast.
-require_once __DIR__ . '/../includes/import_helpers.php';
+require_once __DIR__ . '/../includes/equipements_import.php';
 
 if (($_GET['modele'] ?? '') === '1') {
     require_once __DIR__ . '/../vendor/autoload.php';
@@ -172,171 +172,86 @@ if (($_GET['modele'] ?? '') === '1') {
     import_generer_modele($mod_entetes, $mod_exemple, 'modele_equipements_' . $f_categorie . '.xlsx');
 }
 
+// Option « Mettre à jour les équipements déjà enregistrés » : le fichier est
+// d'abord montré en aperçu (rien n'est écrit), puis confirmé. Ses lignes
+// attendent en session entre les deux ; elles sont réanalysées à la
+// confirmation, la base ayant pu bouger.
+$peut_maj_import = $can_create && $can_update;
+$import_ctx = [
+    'categorie'  => $f_categorie, 'nomenclatures' => $nomenclatures, 'sites' => $sites_list,
+    'agents'     => $agents_list, 'avec_agent' => $equip_agent, 'site_force' => $site_force, 'maj' => false,
+    'duree_mois' => $ohada_durees[$f_categorie] ?? $ohada_durees['default'],
+];
+$url_import = '?categorie=' . urlencode($f_categorie);
+
 $import_result = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !is_ajax() && isset($_FILES['fichier_import'])) {
-    if (!$can_create) {
+    $maj = !empty($_POST['maj_existants']);
+    if (!$can_create || ($maj && !$peut_maj_import)) {
         $import_result = ['ok' => false, 'erreur' => 'Accès refusé.'];
+    } elseif (!in_array(strtolower(pathinfo($_FILES['fichier_import']['name'], PATHINFO_EXTENSION)), ['xlsx','xls','csv'], true)) {
+        $import_result = ['ok' => false, 'erreur' => 'Format invalide. Utilisez .xlsx, .xls ou .csv.'];
     } else {
-        $ext = strtolower(pathinfo($_FILES['fichier_import']['name'], PATHINFO_EXTENSION));
-        if (!in_array($ext, ['xlsx','xls','csv'], true)) {
-            $import_result = ['ok' => false, 'erreur' => 'Format invalide. Utilisez .xlsx, .xls ou .csv.'];
-        } else {
-            require_once __DIR__ . '/../vendor/autoload.php';
-            try {
-                $rows = import_lire_fichier($_FILES['fichier_import']['tmp_name']);
-                if (empty($rows)) throw new Exception('Fichier vide.');
-
-                $headers = array_map('trim', $rows[0]);
-                $col = array_flip($headers);
-                if (!isset($col['Type']))
-                    throw new Exception('Colonne manquante : "Type". Colonnes détectées : ' . implode(', ', array_filter($headers)));
-                if (!isset($col['Marque']) && !isset($col['Modèle']))
-                    throw new Exception('Colonnes manquantes : au moins "Marque" ou "Modèle". Colonnes détectées : ' . implode(', ', array_filter($headers)));
-
-                $get = fn(array $row, string $k): string => isset($col[$k]) ? trim((string)($row[$col[$k]] ?? '')) : '';
-
-                $nom_par_libelle = [];
-                foreach ($nomenclatures as $n) $nom_par_libelle[mb_strtolower(trim($n['libelle']))] = $n;
-
-                // Compteurs lus une fois puis incrémentés en mémoire — pas une
-                // requête par ligne, indispensable pour un fichier de plusieurs
-                // milliers de lignes.
-                $numero_chrono_next = (int)db_fetch_value("SELECT COALESCE(MAX(numero_chrono),0) FROM equipements");
-                $seq_par_code = [];
-                $prochain_numero = function (string $code) use (&$seq_par_code): string {
-                    if (!isset($seq_par_code[$code])) {
-                        $seq_par_code[$code] = (int)db_fetch_value(
-                            "SELECT COALESCE(MAX(CAST(REGEXP_REPLACE(numero_serie_interne,'.*-','') AS UNSIGNED)),0)
-                             FROM equipements
-                             WHERE numero_serie_interne REGEXP CONCAT('^', ?, '-[A-Z]+-[0-9]+$')",
-                            [$code]
-                        );
-                    }
-                    $seq_par_code[$code]++;
-                    return $code . '-EMUCI-' . str_pad((string)$seq_par_code[$code], 4, '0', STR_PAD_LEFT);
-                };
-
-                // Anti-doublon sur le N° série externe (seul identifiant physique
-                // de l'équipement) : contre la base, toutes catégories et
-                // réformés compris, et contre les lignes déjà lues du fichier —
-                // réimporter le même fichier ne crée donc rien deux fois.
-                $nse_existants = [];
-                foreach (db_fetch_all(
-                    "SELECT LOWER(TRIM(numero_serie_origine)) AS k, numero_serie_interne
-                     FROM equipements
-                     WHERE numero_serie_origine IS NOT NULL AND TRIM(numero_serie_origine) <> ''"
-                ) as $r) $nse_existants[$r['k']] = $r['numero_serie_interne'];
-                $nse_fichier = [];
-
-                $duree_mois_cat = $ohada_durees[$f_categorie] ?? $ohada_durees['default'];
-                $etats_valides  = ['neuf','bon','usage','endommage','hs'];
-
-                // Colonne « Utilisateur » : matricule, « NOM Prénom », « Prénom NOM »
-                // ou le libellé du formulaire « NOM Prénom (matricule) ». Un nom
-                // porté par plusieurs agents est refusé : il faut le matricule.
-                $agent_par_cle = [];
-                foreach ($agents_list as $a) {
-                    $cles = [trim($a['nom'] . ' ' . $a['prenom']), trim($a['prenom'] . ' ' . $a['nom']), agent_libelle_equip($a)];
-                    if (!empty($a['matricule'])) $cles[] = $a['matricule'];
-                    foreach (array_unique(array_map(fn($c) => mb_strtolower(preg_replace('/\s+/', ' ', $c)), $cles)) as $c)
-                        $agent_par_cle[$c][] = (int)$a['id'];
-                }
-
-                $nb_ok = 0; $erreurs = [];
-                db_begin();
-                try {
-                    for ($i = 1; $i < count($rows); $i++) {
-                        $row = $rows[$i];
-                        if (!array_filter($row, fn($v) => trim((string)$v) !== '')) continue;
-                        $ln = $i + 1;
-
-                        $marque = $get($row, 'Marque');
-                        $modele = $get($row, 'Modèle');
-                        if (!$marque && !$modele) { $erreurs[] = "Ligne $ln : Marque ou Modèle obligatoire."; continue; }
-
-                        // nomenclature_id est NOT NULL en base (equipements) :
-                        // Type est donc obligatoire ici, pas optionnel comme le
-                        // reste des colonnes.
-                        $type_lib = $get($row, 'Type');
-                        if ($type_lib === '') { $erreurs[] = "Ligne $ln : Type obligatoire."; continue; }
-                        $n = $nom_par_libelle[mb_strtolower($type_lib)] ?? null;
-                        if (!$n) { $erreurs[] = "Ligne $ln : type \"$type_lib\" introuvable au catalogue."; continue; }
-                        $nom_id = (int)$n['id'];
-                        $code_nom = $n['code'] ?: 'EQP';
-
-                        $site_nom = $get($row, 'Site');
-                        $site_id = null;
-                        if ($site_nom !== '') {
-                            $site_id = import_resoudre_site($site_nom, $sites_list);
-                            if (!$site_id) { $erreurs[] = "Ligne $ln : site \"$site_nom\" introuvable."; continue; }
-                        }
-
-                        $etat = strtolower($get($row, 'État')) ?: 'neuf';
-                        if (!in_array($etat, $etats_valides, true)) {
-                            $erreurs[] = "Ligne $ln : état \"$etat\" invalide (neuf/bon/usage/endommage/hs)."; continue;
-                        }
-
-                        $date_raw = $get($row, 'Date acquisition');
-                        $date_achat = null;
-                        if ($date_raw !== '') {
-                            $dt = DateTime::createFromFormat('d/m/Y', $date_raw) ?: DateTime::createFromFormat('Y-m-d', $date_raw);
-                            if (!$dt) { $erreurs[] = "Ligne $ln : date \"$date_raw\" invalide (attendu JJ/MM/AAAA)."; continue; }
-                            $date_achat = $dt->format('Y-m-d');
-                        }
-
-                        $nse         = $get($row, 'N° Série externe');
-                        if ($nse !== '') {
-                            $k = mb_strtolower($nse);
-                            if (isset($nse_existants[$k])) {
-                                $erreurs[] = "Ligne $ln : doublon, le N° série \"$nse\" existe déjà ({$nse_existants[$k]})."; continue;
-                            }
-                            if (isset($nse_fichier[$k])) {
-                                $erreurs[] = "Ligne $ln : doublon, le N° série \"$nse\" est déjà en ligne {$nse_fichier[$k]} du fichier."; continue;
-                            }
-                            $nse_fichier[$k] = $ln;
-                        }
-                        $emplacement = $get($row, 'Emplacement');
-                        $prix_achat  = (float)str_replace([' ', ','], ['', '.'], $get($row, 'Prix achat') ?: '0');
-
-                        $agent_id = null;
-                        $agent_raw = $equip_agent ? $get($row, 'Utilisateur') : '';
-                        if ($agent_raw !== '') {
-                            $ids = array_values(array_unique($agent_par_cle[mb_strtolower(preg_replace('/\s+/', ' ', $agent_raw))] ?? []));
-                            if (!$ids) { $erreurs[] = "Ligne $ln : utilisateur \"$agent_raw\" introuvable dans l'annuaire des agents."; continue; }
-                            if (count($ids) > 1) { $erreurs[] = "Ligne $ln : plusieurs agents s'appellent \"$agent_raw\" — indiquez le matricule."; continue; }
-                            $agent_id = $ids[0];
-                        }
-
-                        $statut_stock   = $etat === 'hs' ? 'hs' : (!$site_id ? 'en_stock' : 'affecte');
-                        $date_fin_cycle = $date_achat ? date('Y-m-d', strtotime($date_achat . " +{$duree_mois_cat} months")) : null;
-
-                        $numero_chrono_next++;
-                        $nsi = $prochain_numero($code_nom);
-
-                        $cols_imp = 'marque,modele,categorie,nomenclature_id,numero_serie_interne,numero_chrono,numero_serie_origine,
-                              site_id,emplacement,etat,statut_stock,date_acquisition,prix_achat,date_fin_cycle,duree_amortissement_mois,actif';
-                        $vals_imp = [$marque,$modele,$f_categorie,$nom_id,$nsi,$numero_chrono_next,$nse ?: null,
-                                     $site_id,$emplacement ?: null,$etat,$statut_stock,$date_achat,$prix_achat,$date_fin_cycle,$duree_mois_cat,1];
-                        if ($equip_agent) { $cols_imp .= ',agent_id'; $vals_imp[] = $agent_id; }
-                        db_query("INSERT INTO equipements ($cols_imp)
-                                  VALUES (" . implode(',', array_fill(0, count($vals_imp), '?')) . ")", $vals_imp);
-                        $nb_ok++;
-                    }
-                    audit_log($user['id'], 'CREATE', 'equipements', null,
-                        "Import en masse ($f_categorie) : $nb_ok créés, " . count($erreurs) . ' erreurs');
-                    db_commit();
-                    $import_result = ['ok' => true, 'nb_ok' => $nb_ok, 'erreurs' => array_slice($erreurs, 0, 50), 'nb_err' => count($erreurs)];
-                } catch (Exception $e) {
-                    db_rollback();
-                    throw $e;
-                }
-            } catch (Exception $e) {
-                $import_result = ['ok' => false, 'erreur' => $e->getMessage()];
+        require_once __DIR__ . '/../vendor/autoload.php';
+        try {
+            $lignes = equip_import_lire($_FILES['fichier_import']['tmp_name'], $maj);
+            if ($maj) {
+                $_SESSION['equip_import'] = ['categorie' => $f_categorie, 'fichier' => (string)$_FILES['fichier_import']['name'],
+                                             'lignes' => base64_encode(gzcompress(json_encode($lignes)))];
+                header('Location: ' . $url_import . '&apercu_import=1', true, 303);
+                exit;
             }
+            db_begin();
+            $plan = equip_import_analyser($lignes, $import_ctx);
+            $r = equip_import_appliquer($plan, $import_ctx, (int)$user['id']);
+            db_commit();
+            $import_result = ['ok' => true, 'erreurs' => array_slice($plan['erreurs'], 0, 50), 'nb_err' => count($plan['erreurs'])] + $r;
+        } catch (Throwable $e) {
+            db_rollback();
+            $import_result = ['ok' => false, 'erreur' => $e->getMessage()];
         }
     }
 }
+
+// Confirmation ou abandon de l'aperçu
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !is_ajax() && isset($_POST['import_maj'])) {
+    if (!$peut_maj_import) { http_response_code(403); exit('Accès refusé.'); }
+    $att = $_SESSION['equip_import'] ?? null;
+    if ($_POST['import_maj'] !== 'confirmer') {
+        unset($_SESSION['equip_import']);
+    } elseif (!$att || $att['categorie'] !== $f_categorie) {
+        // Double clic : le résultat du premier envoi, pas encore affiché, prime.
+        $_SESSION['import_result']['equipements'] ??= ['ok' => false, 'erreur' => "L'aperçu n'est plus disponible : envoyez de nouveau le fichier."];
+    } else {
+        $import_ctx['maj'] = true;
+        try {
+            db_begin();
+            $plan = equip_import_analyser(json_decode(gzuncompress(base64_decode($att['lignes'])), true), $import_ctx);
+            if (!hash_equals(equip_import_empreinte($plan), (string)($_POST['empreinte'] ?? ''))) {
+                db_rollback();
+                header('Location: ' . $url_import . '&apercu_import=1&change=1', true, 303);
+                exit;
+            }
+            $r = equip_import_appliquer($plan, $import_ctx, (int)$user['id']);
+            db_commit();
+            unset($_SESSION['equip_import']);
+            $_SESSION['import_result']['equipements'] =
+                ['ok' => true, 'erreurs' => array_slice($plan['erreurs'], 0, 50), 'nb_err' => count($plan['erreurs'])] + $r;
+        } catch (Throwable $e) {
+            db_rollback();
+            $_SESSION['import_result']['equipements'] = ['ok' => false, 'erreur' => $e->getMessage()];
+        }
+    }
+    header('Location: ' . $url_import, true, 303);
+    exit;
+}
 $import_result = import_apres_envoi($import_result, 'equipements');   // Post/Redirect/Get : un rechargement ne rejoue pas l'import
+
+$apercu = null;
+if (!empty($_GET['apercu_import']) && $peut_maj_import && ($_SESSION['equip_import']['categorie'] ?? '') === $f_categorie) {
+    $apercu = equip_import_analyser(json_decode(gzuncompress(base64_decode($_SESSION['equip_import']['lignes'])), true),
+                                    ['maj' => true] + $import_ctx);
+}
 
 // ── NETTOYAGE DES DOUBLONS déjà en base (anciens imports, avant l'anti-
 // doublon ci-dessus). Deux sortes de groupes parmi les équipements actifs
@@ -779,16 +694,18 @@ if (isset($_GET['export'])) {
         $cell->getStyle()->getFont()->getColor()->setARGB('FFFFFFFF');
     }
     $row = 2;
+    // N° de série, marque, modèle, emplacement en texte : « 12E45 » deviendrait
+    // un nombre, et fausserait la fiche si l'export est réimporté.
     foreach ($equipements as $e) {
         $taux_curative = $e['nb_interventions_total'] > 0
             ? round($e['nb_curative'] / $e['nb_interventions_total'] * 100, 1) : 0;
-        $ws->setCellValue([1,  $row], $e['numero_serie_interne'] ?? '');
-        $ws->setCellValue([2,  $row], $e['numero_serie_origine'] ?? '');
+        $ws->setCellValueExplicit([1, $row], (string)($e['numero_serie_interne'] ?? ''), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        $ws->setCellValueExplicit([2, $row], (string)($e['numero_serie_origine'] ?? ''), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $ws->setCellValue([3,  $row], $e['type_nom'] ?? '');
-        $ws->setCellValue([4,  $row], $e['marque'] ?? '');
-        $ws->setCellValue([5,  $row], $e['modele'] ?? '');
+        $ws->setCellValueExplicit([4, $row], (string)($e['marque'] ?? ''), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+        $ws->setCellValueExplicit([5, $row], (string)($e['modele'] ?? ''), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $ws->setCellValue([6,  $row], $e['site_nom'] ?? '');
-        $ws->setCellValue([7,  $row], $e['emplacement'] ?? '');
+        $ws->setCellValueExplicit([7, $row], (string)($e['emplacement'] ?? ''), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $ws->setCellValue([8,  $row], $e['agent_nom'] ?? '');
         $ws->setCellValueExplicit([9, $row], (string)($e['agent_matricule'] ?? ''), \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
         $ws->setCellValue([10,  $row], $etats[$e['etat']] ?? $e['etat']);
@@ -841,7 +758,7 @@ include __DIR__ . '/../templates/header.php';
   <?php if(!$import_result['ok']): ?>
     <i class="ph ph-x-circle" aria-hidden="true"></i> Import échoué : <?= h($import_result['erreur']) ?>
   <?php else: ?>
-    <i class="ph ph-check-circle" aria-hidden="true"></i> Import terminé : <strong><?= $import_result['nb_ok'] ?></strong> équipement(s) créé(s).
+    <i class="ph ph-check-circle" aria-hidden="true"></i> Import terminé : <strong><?= $import_result['nb_ok'] ?></strong> équipement(s) créé(s)<?php if(!empty($import_result['nb_maj'])): ?>, <strong><?= $import_result['nb_maj'] ?></strong> mis à jour<?php endif; ?>.
     <?php if($import_result['nb_err']): ?>
       <strong><?= $import_result['nb_err'] ?></strong> ligne(s) ignorée(s) :
       <ul style="margin:8px 0 0;padding-left:20px">
@@ -852,6 +769,69 @@ include __DIR__ . '/../templates/header.php';
       <?php endif; ?>
     <?php endif; ?>
   <?php endif; ?>
+</div>
+<?php endif; ?>
+
+<?php if($apercu): $ap_n = count($apercu['maj']); $ap_c = count($apercu['creations']); $ap_e = count($apercu['erreurs']); ?>
+<!-- APERÇU DE LA MISE À JOUR PAR IMPORT -->
+<style>.imp-ap h4{margin:16px 0 8px;font-size:14px;color:var(--navy)}.imp-ap .table-wrap{max-height:360px;overflow:auto}.imp-ap thead th{position:sticky;top:0;z-index:1}.imp-ap .avant{color:var(--muted);text-decoration:line-through}.imp-ap ul{margin:0;padding-left:20px;font-size:13px;max-height:200px;overflow:auto}</style>
+<div class="card imp-ap" style="margin-bottom:20px">
+  <div class="card-header"><h3><i class="ph-duotone ph-eye" style="color:var(--primary-d)"></i> Aperçu de l'import
+    <span style="font-size:13px;font-weight:400;color:var(--muted)"><?= h($_SESSION['equip_import']['fichier']) ?></span></h3></div>
+  <div style="padding:4px 18px 18px">
+    <?php if(!empty($_GET['change'])): ?>
+    <div class="alert alert-warning" style="margin:12px 0"><i class="ph ph-warning" aria-hidden="true"></i> Des équipements ont changé depuis l'aperçu : rien n'a été enregistré. Vérifiez de nouveau la liste ci-dessous.</div>
+    <?php endif; ?>
+    <p style="font-size:13px;margin:12px 0 0">Rien n'est encore enregistré : <strong><?= $ap_n ?></strong> à mettre à jour, <strong><?= $ap_c ?></strong> à créer,
+      <strong><?= $apercu['identiques'] ?></strong> déjà à jour, <strong><?= $ap_e ?></strong> ligne(s) refusée(s).</p>
+
+    <?php if($ap_n): ?>
+    <h4>À mettre à jour</h4>
+    <div class="table-wrap"><table>
+      <thead><tr><th>N° interne</th><th>Équipement</th><th>Changements</th></tr></thead>
+      <tbody>
+      <?php foreach(array_slice($apercu['maj'], 0, 500) as $m): ?>
+        <tr><td style="white-space:nowrap"><?= h($m['ref']) ?></td><td><?= h($m['libelle']) ?></td>
+          <td><div><?php foreach($m['changements'] as [$lib, $avant, $apres]): ?><div><?= h($lib) ?> : <span class="avant"><?= h($avant) ?></span> → <strong><?= h($apres) ?></strong></div><?php endforeach; ?></div></td></tr>
+      <?php endforeach; ?>
+      </tbody></table></div>
+    <?php if($ap_n > 500): ?><p style="font-size:13px;color:var(--muted)">… et <?= $ap_n - 500 ?> autre(s).</p><?php endif; ?>
+    <?php endif; ?>
+
+    <?php if($ap_c): ?>
+    <h4>À créer</h4>
+    <?php $sans_nse = count(array_filter($apercu['creations'], fn($c) => $c['nse'] === '')); if($sans_nse): ?>
+    <p style="font-size:13px;color:#92400e;margin:0 0 8px"><i class="ph ph-warning" aria-hidden="true"></i> <?= $sans_nse ?> ligne(s) sans N° de série : impossible de savoir si ces équipements existent déjà. Elles seront créées comme nouvelles.</p>
+    <?php endif; ?>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Ligne</th><th>Type</th><th>Marque / Modèle</th><th>N° série externe</th><th>Site</th></tr></thead>
+      <tbody>
+      <?php foreach(array_slice($apercu['creations'], 0, 500) as $c): ?>
+        <tr><td><?= (int)$c['ln'] ?></td><td><?= h($c['type']) ?></td><td><?= h(trim($c['marque'] . ' ' . $c['modele'])) ?></td><td><?= h($c['nse'] ?: '—') ?></td><td><?= h($c['site'] ?: 'En stock, sans site') ?></td></tr>
+      <?php endforeach; ?>
+      </tbody></table></div>
+    <?php if($ap_c > 500): ?><p style="font-size:13px;color:var(--muted)">… et <?= $ap_c - 500 ?> autre(s).</p><?php endif; ?>
+    <?php endif; ?>
+
+    <?php if($apercu['infos']): ?>
+    <h4>Site différent dans le fichier : non modifié</h4>
+    <p style="font-size:13px;color:var(--muted);margin:0 0 6px">Un changement de site se fait par un transfert, qui garde l'historique et le bon.</p>
+    <ul><?php foreach($apercu['infos'] as $x): ?><li><?= h($x) ?></li><?php endforeach; ?></ul>
+    <?php endif; ?>
+
+    <?php if($ap_e): ?>
+    <h4>Lignes refusées</h4>
+    <ul><?php foreach($apercu['erreurs'] as $x): ?><li><?= h($x) ?></li><?php endforeach; ?></ul>
+    <?php endif; ?>
+
+    <form method="POST" action="<?= h($url_import) ?>" style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px">
+      <input type="hidden" name="empreinte" value="<?= equip_import_empreinte($apercu) ?>">
+      <button type="submit" name="import_maj" value="annuler" class="btn btn-secondary">Annuler</button>
+      <?php if($ap_n || $ap_c): ?>
+      <button type="submit" name="import_maj" value="confirmer" class="btn btn-primary"><i class="ph ph-check" aria-hidden="true"></i> Enregistrer <?= $ap_n + $ap_c ?> équipement(s)</button>
+      <?php endif; ?>
+    </form>
+  </div>
 </div>
 <?php endif; ?>
 
@@ -883,11 +863,18 @@ include __DIR__ . '/../templates/header.php';
     </div>
     <p style="font-size:13px;color:var(--muted);margin-bottom:14px">
       Fichier Excel (.xlsx/.xls) ou CSV. Colonnes attendues : <strong>Type (obligatoire, doit exister au catalogue)</strong>, Marque ou Modèle (au moins l'un des deux), N° Série externe, Site, État, Date acquisition, Prix achat, Emplacement<?= $equip_agent ? ", Utilisateur (matricule de préférence, ou « NOM Prénom » de l'annuaire des agents)" : '' ?> — téléchargez le modèle pour les exemples.
-      Une ligne dont le N° Série externe existe déjà (en base ou plus haut dans le fichier) est ignorée comme doublon.
+      Une ligne dont le N° Série externe existe déjà (en base ou plus haut dans le fichier) est ignorée comme doublon, sauf si vous cochez la mise à jour.
       Le numéro de série interne est généré automatiquement.
     </p>
     <form method="POST" enctype="multipart/form-data">
       <input type="file" name="fichier_import" accept=".xlsx,.xls,.csv" required class="form-control" style="margin-bottom:16px">
+      <?php if($peut_maj_import): ?>
+      <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;margin-bottom:16px;cursor:pointer">
+        <input type="checkbox" name="maj_existants" value="1" style="margin-top:3px">
+        <span><strong>Mettre à jour les équipements déjà enregistrés</strong><br>
+          <span style="color:var(--muted)">Retrouvés par leur N° de série externe ou leur N° interne (l'export Excel corrigé convient). Un aperçu s'affiche avant tout enregistrement. Une case vide ne change rien, et le site ne se modifie pas ici.</span></span>
+      </label>
+      <?php endif; ?>
       <div style="display:flex;justify-content:flex-end;gap:10px">
         <button type="button" class="btn btn-secondary" onclick="document.getElementById('modalImport').style.display='none'">Annuler</button>
         <button type="submit" class="btn btn-primary"><i class="ph ph-upload-simple" aria-hidden="true"></i> Importer</button>
