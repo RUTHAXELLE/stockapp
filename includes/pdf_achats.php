@@ -234,7 +234,9 @@ function ach_html_fiche_imprimable(int $feb_id): string {
     $n1_nom = $feb['n1_user_id'] ? db_fetch_value("SELECT CONCAT(prenom,' ',nom) FROM users WHERE id=?", [(int)$feb['n1_user_id']]) : null;
     $n1_signature = null;
     foreach (($feb['historique'] ?: []) as $h) {
-        if (($h['action'] ?? '') === 'endosse_n1') { $n1_signature = $h; break; }
+        // Un besoin corrigé doit être endossé de nouveau.
+        if (($h['action'] ?? '') === 'endosse_n1') $n1_signature = $h;
+        if (($h['action'] ?? '') === 'besoin_corrige') $n1_signature = null;
     }
 
     // Case DEMANDEUR : toujours renseignée dès que la FEB existe — déposer/

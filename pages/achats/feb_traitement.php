@@ -40,7 +40,7 @@ function feb_charger_pour_traitement(int $feb_id, int $uid): ?array {
 function feb_charger_pour_vue(int $feb_id, int $uid): ?array {
     $feb = db_fetch_one("SELECT * FROM feb WHERE id=?", [$feb_id]);
     if (!$feb) return null;
-    if ((int)$feb['acheteur_id'] !== $uid || !in_array($feb['statut'], ['prise_en_charge', 'rejetee'], true)) return null;
+    if ((int)$feb['acheteur_id'] !== $uid || !in_array($feb['statut'], ['prise_en_charge', 'rejetee', 'a_corriger'], true)) return null;
     return $feb;
 }
 
@@ -52,13 +52,13 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $post_feb_id = (int)($_POST['feb_id'] ?? 0);
 
-    // Seule action valable sur une FEB rejetée : la reprendre. Toutes les
+    // Seule action valable sur une FEB rejetée ou à corriger : la reprendre. Toutes les
     // autres exigent prise_en_charge (gate strict ci-dessus).
     if ($action === 'reprendre') {
         if (ach_reprendre_feb_rejetee($post_feb_id, $user)) {
-            json_response(true, 'FEB reprise — le circuit est à relancer une fois vos corrections faites.');
+            json_response(true, 'FEB reprise — la validation est à relancer une fois vos corrections faites.');
         }
-        json_response(false, "Reprise impossible — vérifiez que vous détenez cette FEB et qu'elle est bien rejetée.");
+        json_response(false, "Reprise impossible — vérifiez que vous détenez cette FEB et qu'elle est bien à corriger.");
     }
 
     $feb = feb_charger_pour_traitement($post_feb_id, $uid);
@@ -186,7 +186,9 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'lancer_validation') {
         try {
             $res = ach_lancer_validation($post_feb_id, $user);
-            $msg = "Validation lancée — {$res['etapes']} étape(s), palier « {$res['palier']} ».";
+            $msg = $res['corrigee']
+                ? "FEB corrigée transmise — prochaine étape : « {$res['etape_depart']} »."
+                : "Validation lancée — {$res['etapes']} étape(s), palier « {$res['palier']} ».";
             if ($res['avertissements']) $msg .= ' ' . implode(' ', $res['avertissements']);
             json_response(true, $msg, $res);
         } catch (AchValidationException $e) {
@@ -447,9 +449,10 @@ if (!$feb) {
     include __DIR__ . '/../../templates/403.php';
     exit;
 }
-// FEB rejetée : consultation + reprise uniquement, aucune modification tant
-// qu'elle n'est pas reprise (retour en prise_en_charge).
+// FEB rejetée ou à corriger : consultation + reprise uniquement, aucune
+// modification tant qu'elle n'est pas reprise (retour en prise_en_charge).
 $editable = $feb['statut'] === 'prise_en_charge';
+$modif    = ach_modification_en_attente(ach_feb_decode($feb));
 
 $demandeur = db_fetch_one(
     "SELECT CONCAT(prenom,' ',nom) AS nom FROM users WHERE id=?", [$feb['demandeur_id']]
@@ -584,7 +587,20 @@ include __DIR__ . '/../../templates/header.php';
 </div>
 <?php endif; ?>
 
-<?php if (!$editable): ?>
+<?php if ($modif): $modif_besoin = $modif['destinataire'] === 'demandeur'; ?>
+<div class="feb-commande-box">
+  <div>
+    <div class="feb-hdr-lbl" style="color:#9A3412"><?= $modif_besoin ? 'Besoin corrigé par le demandeur, à la demande de' : 'Modification demandée par' ?> <?= h($modif['nom']) ?> — <?= h($modif['etape']) ?></div>
+    <div class="feb-hdr-val"><?= h($modif['commentaire']) ?></div>
+    <div class="feb-hint" style="margin:6px 0 0"><?= $modif_besoin
+        ? 'Les offres sont conservées mais à retenir de nouveau. Tout le circuit de validation recommencera.'
+        : 'Si le montant et le fournisseur ne changent pas, la FEB retournera directement à l\'étape « ' . h($modif['etape']) . ' ». Sinon, le circuit recommencera.' ?></div>
+  </div>
+  <?php if (!$editable): ?>
+  <button type="button" class="btn btn-primary btn-sm" onclick="febReprendre()">Commencer la correction</button>
+  <?php endif; ?>
+</div>
+<?php elseif (!$editable): ?>
 <div class="feb-commande-box" style="background:#FEE2E2;border-color:#FCA5A5">
   <div>
     <div class="feb-hdr-lbl" style="color:#991B1B">FEB rejetée — étape <?= h($feb['workflow_snapshot'] ? (json_decode($feb['workflow_snapshot'], true)[$feb['etape_rejet']]['label'] ?? '') : '') ?></div>
@@ -606,7 +622,7 @@ include __DIR__ . '/../../templates/header.php';
     <?php if (!$commande_liee): ?>
     <button type="button" class="btn btn-secondary" onclick="febBasculer()">Basculer vers la commande interne</button>
     <?php endif; ?>
-    <button type="button" class="btn btn-primary" onclick="febLancerValidation()">Lancer la validation</button>
+    <button type="button" class="btn btn-primary" onclick="febLancerValidation()"><?= $modif ? 'Relancer la validation' : 'Lancer la validation' ?></button>
   </div>
   <?php endif; ?>
 </div>
@@ -1125,7 +1141,7 @@ function febLancerValidation() {
   });
 }
 function febReprendre() {
-  if (!confirm('Reprendre cette FEB ? Le circuit devra être relancé après correction.')) return;
+  if (!confirm('Reprendre cette FEB ? La validation sera à relancer après correction.')) return;
   febPost({ action: 'reprendre' }).then(res => {
     toast(res.message, res.success ? 'success' : 'danger');
     if (res.success) setTimeout(() => location.reload(), 500);

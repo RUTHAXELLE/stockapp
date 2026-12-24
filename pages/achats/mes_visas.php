@@ -94,6 +94,8 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
             'etape_label'    => $feb['workflow_snapshot'][(int)$feb['etape_actuelle']]['label'] ?? '',
             'visas'          => ach_visas_precedents($feb),
             'sans_n1'        => !$feb['n1_user_id'],
+            // Besoin figé dès qu'une commande interne en sert une partie.
+            'besoin_fige'    => (bool)db_fetch_value("SELECT id FROM commandes WHERE feb_id=? LIMIT 1", [$feb_id]),
             'lots'           => $lots,
             // Proforma de chaque offre : lien de consultation, pas le nom
             // du fichier rangé.
@@ -115,6 +117,17 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $ok = ach_viser($feb_id, $user, $accepte, $commentaire);
             if ($ok) json_response(true, $accepte ? 'Visa enregistré.' : 'FEB rejetée.');
+            json_response(false, 'Cette étape vient déjà d\'être traitée par un autre signataire.');
+        } catch (AchValidationException $e) {
+            json_response(false, $e->getMessage());
+        }
+    }
+
+    if ($action === 'demander_modification') {
+        $destinataire = $_POST['destinataire'] ?? '';
+        try {
+            $ok = ach_demander_modification($feb_id, $user, $destinataire, $_POST['commentaire'] ?? '');
+            if ($ok) json_response(true, $destinataire === 'demandeur' ? 'FEB renvoyée au demandeur.' : "FEB renvoyée à l'acheteur.");
             json_response(false, 'Cette étape vient déjà d\'être traitée par un autre signataire.');
         } catch (AchValidationException $e) {
             json_response(false, $e->getMessage());
@@ -171,8 +184,10 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $demandeur_nom = db_fetch_value("SELECT CONCAT(prenom,' ',nom) FROM users WHERE id=?", [$row['demandeur_id']]);
         $site_nom      = $row['site_id'] ? db_fetch_value("SELECT nom FROM sites WHERE id=?", [$row['site_id']]) : null;
         $lignes        = db_fetch_all("SELECT designation, quantite, unite, montant_ttc FROM feb_lignes WHERE feb_id=? ORDER BY numero_ligne", [$feb_id]);
+        $modif         = ach_modification_en_attente(ach_feb_decode($row));
 
         json_response(true, '', [
+            'modification'  => $modif ? "Modification demandée par {$modif['nom']} ({$modif['etape']}) : {$modif['commentaire']}" : '',
             'feb'           => ['id' => $row['id'], 'numero' => $row['numero'], 'objet' => $row['objet'],
                                  'montant_total' => (float)$row['montant_total'], 'urgence' => (int)$row['urgence']],
             'demandeur_nom' => $demandeur_nom ?: '—',
@@ -390,6 +405,13 @@ include __DIR__ . '/../../templates/header.php';
 .badge-retenue{background:#D1FAE5;color:#065F46}
 .visa-decision{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;background:#E2E8F0;color:#334155}
 .visa-decision.ok{background:#D1FAE5;color:#065F46}
+.visa-decision.modif{background:#FFEDD5;color:#9A3412}
+.visa-choix{border:1.5px solid #FDBA74;background:#FFF7ED;border-radius:12px;padding:14px;margin:14px 0}
+.visa-choix[hidden]{display:none}
+.visa-choix legend{font-size:13px;font-weight:800;color:#9A3412;padding:0 6px}
+.visa-choix label{display:flex;gap:10px;align-items:flex-start;padding:8px 0;font-size:14px;color:var(--navy);cursor:pointer}
+.visa-choix input{margin:3px 0 0;flex:none}
+.visa-choix small{display:block;font-size:12.5px;color:#475569;margin-top:2px}
 .visa-decision.refus{background:#FEE2E2;color:#991B1B}
 .visa-pieces{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .ach-fg{margin:14px 0}
@@ -397,6 +419,7 @@ include __DIR__ . '/../../templates/header.php';
 .ach-fg textarea{width:100%;padding:9px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;font-family:inherit;box-sizing:border-box;min-height:70px;resize:vertical}
 .ach-err{color:#dc2626;font-size:12px;margin-top:4px;display:none}
 .visa-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+.visa-actions[hidden]{display:none}
 </style>
 
 <div id="mv-live-zone">
@@ -438,15 +461,28 @@ include __DIR__ . '/../../templates/header.php';
     <div class="visa-lbl">Pièces jointes</div>
     <ul class="visa-pieces" id="mv-pieces"></ul>
 
+    <fieldset class="visa-choix" id="mv-modif" hidden>
+      <legend>Qui doit corriger la FEB ?</legend>
+      <label><input type="radio" name="mv-dest" value="acheteur"><span><strong>L'acheteur</strong> : prix, fournisseur ou proforma
+        <small>La FEB vous revient directement si le montant et le fournisseur ne changent pas. Sinon, le circuit recommence.</small></span></label>
+      <label><input type="radio" name="mv-dest" value="demandeur"><span><strong>Le demandeur</strong> : besoin ou quantité
+        <small id="mv-dest-demandeur"></small></span></label>
+    </fieldset>
+
     <div class="ach-fg">
-      <label for="mv-commentaire">Commentaire (obligatoire en cas de rejet)</label>
+      <label for="mv-commentaire" id="mv-commentaire-lbl">Commentaire (obligatoire en cas de rejet)</label>
       <textarea id="mv-commentaire" placeholder="Motif du rejet, ou remarque optionnelle si vous acceptez"></textarea>
       <div class="ach-err" id="mv-err"></div>
     </div>
 
-    <div class="visa-actions">
+    <div class="visa-actions" id="mv-actions-modif" hidden>
+      <button type="button" class="btn btn-secondary" onclick="mvModeModif(false)">Retour</button>
+      <button type="button" class="btn btn-primary" onclick="mvDemanderModif()">Envoyer la demande</button>
+    </div>
+    <div class="visa-actions" id="mv-actions">
       <button type="button" class="btn btn-secondary" onclick="mvFermer()">Fermer</button>
       <button type="button" class="btn btn-danger" onclick="mvViser(false)">Rejeter</button>
+      <button type="button" class="btn btn-secondary" onclick="mvModeModif(true)">Demander une modification</button>
       <button type="button" class="btn btn-primary" onclick="mvViser(true)">Accepter</button>
     </div>
   </div>
@@ -463,6 +499,7 @@ include __DIR__ . '/../../templates/header.php';
       <div><div class="visa-lbl">Montant estimé</div><div class="visa-val big" id="me-montant"></div></div>
       <div style="grid-column:1/-1"><div class="visa-lbl">Objet</div><div class="visa-val" id="me-objet"></div></div>
     </div>
+    <div id="me-modif" class="visa-choix" hidden style="margin-top:0"></div>
     <div class="visa-lbl">Lignes</div>
     <div style="overflow-x:auto;margin-bottom:16px">
     <table data-paginer="25" class="ach-table">
@@ -530,7 +567,11 @@ function mvOuvrir(febId) {
     document.getElementById('mv-montant').textContent = Number(d.feb.montant_total).toLocaleString('fr-FR') + ' XOF';
     document.getElementById('mv-objet').textContent = d.feb.objet;
     document.getElementById('mv-commentaire').value = '';
-    document.getElementById('mv-err').style.display = 'none';
+    mvModeModif(false);
+    document.querySelectorAll('[name="mv-dest"]').forEach(r => { r.checked = false; r.disabled = r.value === 'demandeur' && d.besoin_fige; });
+    document.getElementById('mv-dest-demandeur').textContent = d.besoin_fige
+      ? 'Impossible : une commande interne sert déjà une partie de cette FEB.'
+      : (d.sans_n1 ? '' : 'Son supérieur hiérarchique devra donner de nouveau son accord. ') + "L'acheteur reverra les offres et tout le circuit recommencera.";
 
     document.getElementById('mv-visas').innerHTML =
       (d.sans_n1 ? '<tr><td>Supérieur hiérarchique</td><td colspan="4" style="color:var(--muted)">Aucun supérieur désigné : demande transmise directement aux Achats.</td></tr>' : '')
@@ -590,6 +631,30 @@ function mvFermer() { document.getElementById('visa-modal').classList.remove('op
 document.getElementById('visa-modal').addEventListener('click', e => { if (e.target === e.currentTarget) mvFermer(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') mvFermer(); });
 
+// Demande de modification : même fenêtre, le commentaire devient la demande.
+function mvModeModif(actif) {
+  document.getElementById('mv-modif').hidden = !actif;
+  document.getElementById('mv-actions-modif').hidden = !actif;
+  document.getElementById('mv-actions').hidden = actif;
+  document.getElementById('mv-err').style.display = 'none';
+  document.getElementById('mv-commentaire-lbl').textContent = actif ? 'Modification attendue (obligatoire)' : 'Commentaire (obligatoire en cas de rejet)';
+  document.getElementById('mv-commentaire').placeholder = actif ? 'Ex. : joindre un proforma signé, ramener la quantité à 10' : 'Motif du rejet, ou remarque optionnelle si vous acceptez';
+  if (actif) document.getElementById('mv-modif').scrollIntoView({ block: 'nearest' });
+}
+function mvDemanderModif() {
+  const err = document.getElementById('mv-err');
+  const dest = document.querySelector('[name="mv-dest"]:checked');
+  const commentaire = document.getElementById('mv-commentaire').value.trim();
+  const refus = !dest ? 'Choisissez qui doit corriger la FEB.' : (!commentaire ? 'Expliquez la modification attendue.' : '');
+  if (refus) { err.textContent = refus; err.style.display = 'block'; return; }
+  mvPost({ action: 'demander_modification', feb_id: document.getElementById('mv-feb-id').value, destinataire: dest.value, commentaire }).then(res => {
+    if (!res.success) { err.textContent = res.message; err.style.display = 'block'; return; }
+    toast(res.message, 'success');
+    mvFermer();
+    setTimeout(() => location.reload(), 600);
+  });
+}
+
 function mvViser(accepte) {
   const err = document.getElementById('mv-err');
   const commentaire = document.getElementById('mv-commentaire').value.trim();
@@ -617,6 +682,8 @@ function mvOuvrirEndosser(febId) {
     document.getElementById('me-site').textContent = d.site_nom;
     document.getElementById('me-montant').textContent = Number(d.feb.montant_total).toLocaleString('fr-FR') + ' XOF';
     document.getElementById('me-objet').textContent = d.feb.objet;
+    document.getElementById('me-modif').textContent = d.modification;
+    document.getElementById('me-modif').hidden = !d.modification;
     document.getElementById('me-commentaire').value = '';
     document.getElementById('me-err').style.display = 'none';
     document.getElementById('me-lignes').innerHTML = (d.lignes || []).map(l => `

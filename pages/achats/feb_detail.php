@@ -109,6 +109,13 @@ include __DIR__ . '/../../templates/header.php';
   </div>
 </div>
 
+<?php $modif = ach_modification_en_attente($feb); if ($modif): ?>
+<div class="feb-hdr-card" style="background:#FFF7ED;border-color:#FDBA74">
+  <div class="feb-info-lbl" style="color:#9A3412">Modification demandée <?= $modif['destinataire'] === 'demandeur' ? 'au demandeur' : "à l'acheteur" ?> par <?= h($modif['nom']) ?> (<?= h($modif['etape']) ?>), le <?= fmt_datetime($modif['date']) ?></div>
+  <div class="feb-info-val"><?= h($modif['commentaire']) ?></div>
+</div>
+<?php endif; ?>
+
 <?php if (!empty($feb['workflow_snapshot'])): ?>
 <div class="feb-hdr-card">
   <div class="feb-lignes-ttl" style="padding:0 0 12px">Circuit de validation</div>
@@ -132,7 +139,7 @@ include __DIR__ . '/../../templates/header.php';
       </div>
     <?php endforeach; ?>
   </div>
-  <?php if (!empty($feb['motif_rejet'])): ?>
+  <?php if (!empty($feb['motif_rejet']) && !$modif): ?>
     <div style="margin-top:14px;padding:10px 14px;background:#FEE2E2;border-radius:9px;font-size:13px;color:#991B1B">
       <strong>Motif de rejet :</strong> <?= h($feb['motif_rejet']) ?>
     </div>
@@ -193,9 +200,9 @@ include __DIR__ . '/../../templates/header.php';
     <i class="ph ph-seal-check" aria-hidden="true"></i> Fiche de validation
   </a>
   <?php endif; ?>
-  <?php if ($feb['statut'] === 'brouillon' && (int)$feb['demandeur_id'] === (int)$user['id']): ?>
+  <?php if (in_array($feb['statut'], ['brouillon', 'a_corriger_besoin'], true) && (int)$feb['demandeur_id'] === (int)$user['id']): ?>
   <a href="feb_fiche.php?id=<?= $feb_id ?>" class="btn btn-primary">
-    <i class="ph ph-pencil-simple" aria-hidden="true"></i> Modifier le brouillon
+    <i class="ph ph-pencil-simple" aria-hidden="true"></i> <?= $feb['statut'] === 'brouillon' ? 'Modifier le brouillon' : 'Corriger la FEB' ?>
   </a>
   <?php endif; ?>
 </div>

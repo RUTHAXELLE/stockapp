@@ -25,6 +25,8 @@ function ach_statuts_feb(): array {
         'soumise'           => ['label' => 'Soumise',                 'bg' => '#DBEAFE', 'color' => '#1D4ED8'],
         'prise_en_charge'   => ['label' => 'Prise en charge',         'bg' => '#E0E7FF', 'color' => '#3730A3'],
         'en_validation'     => ['label' => 'En validation',           'bg' => '#FEF3C7', 'color' => '#92400E'],
+        'a_corriger'        => ['label' => 'À corriger (Achats)',     'bg' => '#FFEDD5', 'color' => '#9A3412'],
+        'a_corriger_besoin' => ['label' => 'À corriger (demandeur)',  'bg' => '#FFEDD5', 'color' => '#9A3412'],
         'confirmee'         => ['label' => 'Confirmée',               'bg' => '#D1FAE5', 'color' => '#065F46'],
         'cloturee'          => ['label' => 'Clôturée',                'bg' => '#F1F5F9', 'color' => '#475569'],
         'rejetee'           => ['label' => 'Rejetée',                 'bg' => '#FEE2E2', 'color' => '#991B1B'],
@@ -506,7 +508,8 @@ function ach_creer_feb(array $user, ?int $feb_id, array $entete, array $lignes, 
             // elle le garde à la resoumission, sinon le numéro déjà cité dans
             // les notifications et l'audit ne désignerait plus rien et la
             // séquence aurait un trou.
-            $numero = db_fetch_value("SELECT numero FROM feb WHERE id=?", [$feb_id]) ?: ach_numero_feb($exercice);
+            $avant  = db_fetch_one("SELECT numero, statut, acheteur_id, historique FROM feb WHERE id=?", [$feb_id]);
+            $numero = $avant['numero'] ?: ach_numero_feb($exercice);
             $montant_total = (int) db_fetch_value("SELECT COALESCE(SUM(montant_ttc),0) FROM feb_lignes WHERE feb_id=?", [$feb_id]);
 
             // Visa du supérieur hiérarchique AVANT prise en charge par les
@@ -517,20 +520,31 @@ function ach_creer_feb(array $user, ?int $feb_id, array $entete, array $lignes, 
             // du figeage RG-11 — un changement de responsable en cours de
             // circuit ne doit pas déplacer une signature déjà attendue.
             $n1_user_id = $departement_id ? ach_n1_du_departement((int)$departement_id, $uid) : null;
-            $statut_apres = $n1_user_id ? 'en_attente_n1' : 'soumise';
+            // Besoin corrigé à la demande d'un signataire : la FEB retourne à
+            // l'acheteur qui la suivait, sans repasser par la file commune.
+            $acheteur_id  = ach_acheteur_conserve($avant['acheteur_id'] ? (int)$avant['acheteur_id'] : null);
+            $statut_apres = $n1_user_id ? 'en_attente_n1' : ($acheteur_id ? 'prise_en_charge' : 'soumise');
+            $corrige      = $avant['statut'] === 'a_corriger_besoin';
+            $historique   = json_decode($avant['historique'] ?? 'null', true) ?: [];
+            if ($corrige) $historique[] = ['action' => 'besoin_corrige', 'par' => $uid, 'nom' => $nom, 'commentaire' => '', 'date' => $now];
 
             db_query(
-                "UPDATE feb SET numero=?, statut=?, date_soumission=?, montant_total=?, n1_user_id=? WHERE id=?",
-                [$numero, $statut_apres, $now, $montant_total, $n1_user_id, $feb_id]
+                "UPDATE feb SET numero=?, statut=?, date_soumission=?, montant_total=?, n1_user_id=?, acheteur_id=?,
+                        historique=?, etape_rejet=NULL, motif_rejet=NULL WHERE id=?",
+                [$numero, $statut_apres, $now, $montant_total, $n1_user_id, $acheteur_id,
+                 json_encode($historique, JSON_UNESCAPED_UNICODE), $feb_id]
             );
             $statut = $statut_apres;
-            audit_log($uid, 'UPDATE', 'achats', $feb_id, "Soumission FEB $numero");
+            audit_log($uid, 'UPDATE', 'achats', $feb_id, $corrige ? "Besoin corrigé — FEB $numero soumise de nouveau" : "Soumission FEB $numero");
 
             if ($n1_user_id) {
                 db_query(
                     "INSERT INTO notifications (user_id, type, titre, message, lien) VALUES (?, 'info', 'FEB à endosser', ?, ?)",
-                    [$n1_user_id, "FEB $numero soumise par $nom — $objet — en attente de votre aval.", '/pages/achats/mes_visas.php']
+                    [$n1_user_id, $corrige ? "FEB $numero corrigée par $nom — $objet — en attente de votre nouvel aval."
+                                           : "FEB $numero soumise par $nom — $objet — en attente de votre aval.", '/pages/achats/mes_visas.php']
                 );
+            } elseif ($acheteur_id) {
+                ach_notifier_acheteur($acheteur_id, 'FEB corrigée', "FEB $numero corrigée par $nom — à revoir puis à relancer.");
             } else {
                 // Pas de N+1 désigné pour ce département : rien à endosser,
                 // la FEB va directement à la file d'attente Achats — type
@@ -555,6 +569,18 @@ function ach_creer_feb(array $user, ?int $feb_id, array $entete, array $lignes, 
     }
 
     return ['id' => $feb_id, 'numero' => $numero, 'statut' => $statut];
+}
+
+// ── L'acheteur qui suivait une FEB la garde après correction du besoin, sauf
+//    s'il n'exerce plus (compte désactivé, option Acheteur retirée) : elle
+//    repart alors dans la file commune.
+function ach_acheteur_conserve(?int $acheteur_id): ?int {
+    return $acheteur_id && in_array($acheteur_id, users_fonction(FONCTION_ACHETEUR), true) ? $acheteur_id : null;
+}
+
+function ach_notifier_acheteur(int $acheteur_id, string $titre, string $message): void {
+    db_query("INSERT INTO notifications (user_id,type,titre,message,lien) VALUES (?,'info',?,?,?)",
+        [$acheteur_id, $titre, $message, '/pages/achats/file_attente.php']);
 }
 
 // ── Ancienneté en heures ouvrées, depuis une date de soumission — c'est
@@ -1335,6 +1361,26 @@ function ach_lancer_validation(int $feb_id, array $user): array {
     $labels = array_column(db_fetch_all("SELECT code, label FROM di_roles"), 'label', 'code');
     $workflow = array_map(fn($code) => ['role' => $code, 'label' => $labels[$code] ?? $code], $palier['signataires']);
 
+    // Correction faite à la demande d'un signataire, sans toucher au montant
+    // ni au fournisseur : les visas déjà obtenus portent toujours sur le même
+    // achat, la FEB retourne directement à celui qui a demandé. Tout autre
+    // changement (ou une grille de paliers modifiée depuis) refait le circuit.
+    $feb_dec = ach_feb_decode($feb);
+    $modif   = ach_modification_en_attente($feb_dec);
+    $etape_depart = 0;
+    $signatures   = [];
+    if ($modif && $modif['destinataire'] === 'acheteur' && $modif['empreinte'] === ach_empreinte_achat($feb_id)
+        && array_column($feb_dec['workflow_snapshot'], 'role') === array_column($workflow, 'role')) {
+        $visas = array_values(array_filter($feb_dec['signatures'], fn($s) => ($s['action'] ?? '') === 'approuve'));
+        $etape = (int)$modif['etape_index'];
+        // Une signature par étape franchie, ni plus ni moins.
+        if (array_map('intval', array_column($visas, 'etape')) === array_keys(array_slice($workflow, 0, $etape))) {
+            $etape_depart = $etape;
+            $signatures   = $visas;
+        }
+    }
+    $retour_direct = $etape_depart > 0;
+
     // Le visa du supérieur hiérarchique n'est plus resollicité ici : il a
     // déjà endossé la demande avant même que les achats ne la prennent en
     // charge (ach_endosser_n1(), à la soumission — cf. ach_creer_feb()).
@@ -1348,9 +1394,10 @@ function ach_lancer_validation(int $feb_id, array $user): array {
     // soumission) y a déjà déposé une entrée que la fiche imprimable
     // (includes/pdf_achats.php) relit pour dater sa case « Supérieur
     // hiérarchique ».
-    $historique   = json_decode($feb['historique'] ?? 'null', true) ?: [];
+    $historique   = $feb_dec['historique'];
     $historique[] = ['action' => 'lancement_validation', 'par' => $uid, 'nom' => $nom,
-        'commentaire' => "Palier « {$palier['libelle']} » — $montant XOF", 'date' => $now];
+        'commentaire' => $retour_direct ? 'Montant et fournisseur inchangés' : "Palier « {$palier['libelle']} » — $montant XOF",
+        'date' => $now] + ($retour_direct ? ['retour_direct' => true] : []);
 
     // Bloc 3, point 19 : premier des deux points de contrôle budgétaire.
     // Le verrou posé par ach_controle_budget() (SELECT ... FOR UPDATE) doit
@@ -1362,11 +1409,12 @@ function ach_lancer_validation(int $feb_id, array $user): array {
     try {
         $controle = ach_controle_budget($feb_id);
         $stmt_lancement = db_query(
-            "UPDATE feb SET workflow_snapshot=?, etape_actuelle=0, statut='en_validation',
-                    date_lancement_validation=?, signatures='[]', historique=?,
+            "UPDATE feb SET workflow_snapshot=?, etape_actuelle=?, statut='en_validation',
+                    date_lancement_validation=?, signatures=?, historique=?,
                     etape_rejet=NULL, motif_rejet=NULL, n1_user_id=?
               WHERE id=? AND statut='prise_en_charge' AND acheteur_id=?",
-            [json_encode($workflow, JSON_UNESCAPED_UNICODE), $now, json_encode($historique, JSON_UNESCAPED_UNICODE), $n1_user_id, $feb_id, $uid]
+            [json_encode($workflow, JSON_UNESCAPED_UNICODE), $etape_depart, $now, json_encode($signatures, JSON_UNESCAPED_UNICODE),
+             json_encode($historique, JSON_UNESCAPED_UNICODE), $n1_user_id, $feb_id, $uid]
         );
         // Double clic ou renvoi : le second lancement effaçait une signature
         // déjà posée et ramenait la FEB à l'étape 0.
@@ -1377,6 +1425,7 @@ function ach_lancer_validation(int $feb_id, array $user): array {
         // ajoutés au message d'audit : c'est cette trace que le dashboard
         // (J9, Bloc 4) relit pour l'alerte "dépassements budgétaires".
         $msg_lancement = "Lancement de la validation — palier « {$palier['libelle']} », $montant XOF, " . count($workflow) . ' étape(s)';
+        if ($retour_direct) $msg_lancement .= " — correction, retour direct à l'étape « {$workflow[$etape_depart]['label']} »";
         if ($controle['avertissements']) $msg_lancement .= ' — ' . implode(' ', $controle['avertissements']);
         audit_log($uid, 'UPDATE', 'achats', $feb_id, $msg_lancement);
         if ($transaction_locale) db_commit();
@@ -1385,9 +1434,11 @@ function ach_lancer_validation(int $feb_id, array $user): array {
         throw $e;
     }
 
-    ach_notifier_etape($workflow[0], $n1_user_id, "FEB {$feb['numero']} en attente de votre visa — étape : {$workflow[0]['label']}.", $feb_id);
+    $depart = $workflow[$etape_depart];
+    ach_notifier_etape($depart, $n1_user_id, "FEB {$feb['numero']} " . ($modif ? 'corrigée, ' : '') . "en attente de votre visa — étape : {$depart['label']}.", $feb_id);
 
-    return ['etapes' => count($workflow), 'palier' => $palier['libelle'], 'avertissements' => $controle['avertissements']];
+    return ['etapes' => count($workflow), 'palier' => $palier['libelle'], 'avertissements' => $controle['avertissements'],
+            'corrigee' => (bool)$modif, 'etape_depart' => $depart['label']];
 }
 
 // ── Accès à l'écran des visas. La matrice de permissions raisonne par
@@ -1488,14 +1539,20 @@ function ach_endosser_n1(int $feb_id, array $user, bool $accepte, string $commen
         return true;
     }
 
+    // FEB corrigée à la demande d'un signataire : retour à son acheteur.
+    $acheteur_id = ach_acheteur_conserve($feb['acheteur_id'] ? (int)$feb['acheteur_id'] : null);
     $stmt = db_query(
-        "UPDATE feb SET statut='soumise', historique=? WHERE id=? AND statut='en_attente_n1'",
-        [$histJson, $feb_id]
+        "UPDATE feb SET statut=?, acheteur_id=?, historique=? WHERE id=? AND statut='en_attente_n1'",
+        [$acheteur_id ? 'prise_en_charge' : 'soumise', $acheteur_id, $histJson, $feb_id]
     );
     if ($stmt->rowCount() === 0) return false;
     audit_log($uid, 'UPDATE', 'achats', $feb_id, 'Endossée par le supérieur hiérarchique — transmise aux Achats');
     ach_notifier_demandeur_feb($feb_id, "Votre FEB {$feb['numero']} a été endossée par votre supérieur hiérarchique et transmise aux Achats.");
 
+    if ($acheteur_id) {
+        ach_notifier_acheteur($acheteur_id, 'FEB corrigée', "FEB {$feb['numero']} corrigée par le demandeur et endossée par le N+1 — à revoir puis à relancer.");
+        return true;
+    }
     $achats = array_map(fn($id) => ['id' => $id], users_fonction(FONCTION_ACHETEUR, false));
     foreach ($achats as $a) {
         db_query(
@@ -1532,19 +1589,11 @@ function ach_notifier_etape(array $etape, ?int $n1_user_id, string $message, int
     ach_notifier_role($etape['role'], $message, $feb_id);
 }
 
-// ── Vise (accepte ou rejette) l'étape courante d'une FEB en validation.
-//    Réutilise di_can_validate()/di_next_step() tels quels — aucune règle
-//    de droits n'est réécrite (Bloc 3, point 16).
-//    Le verrou est l'UPDATE conditionnel WHERE etape_actuelle=? (comme
-//    ach_prendre_en_charge en J3) : deux signataires du même département
-//    qui cliquent ensemble ne peuvent pas produire deux signatures — celui
-//    qui arrive en second obtient rowCount=0 et se voit répondre false.
-function ach_viser(int $feb_id, array $user, bool $accepte, string $commentaire = ''): bool {
+// ── La FEB, son étape courante et le libellé de celle-ci, si l'utilisateur
+//    est bien celui qui doit se prononcer. Commun au visa et à la demande de
+//    modification.
+function ach_feb_etape_a_viser(int $feb_id, array $user): array {
     $uid = (int)$user['id'];
-    if (!$accepte && trim($commentaire) === '') {
-        throw new AchValidationException('Le motif de rejet est obligatoire.');
-    }
-
     $row = db_fetch_one("SELECT * FROM feb WHERE id=?", [$feb_id]);
     if (!$row) throw new AchValidationException('FEB introuvable.');
     if ($row['statut'] !== 'en_validation') throw new AchValidationException("Cette FEB n'est pas en cours de validation.");
@@ -1561,10 +1610,28 @@ function ach_viser(int $feb_id, array $user, bool $accepte, string $commentaire 
     if (!di_can_validate($roles, $uid, $wf, $cur, (int)$feb['demandeur_id'], $n1_user_id)) {
         throw new AchValidationException('Vous ne pouvez pas viser cette étape.');
     }
+    return [$feb, $cur, $wf[$cur]['label'] ?? $wf[$cur]['role']];
+}
+
+// ── Vise (accepte ou rejette) l'étape courante d'une FEB en validation.
+//    Réutilise di_can_validate()/di_next_step() tels quels — aucune règle
+//    de droits n'est réécrite (Bloc 3, point 16).
+//    Le verrou est l'UPDATE conditionnel WHERE etape_actuelle=? (comme
+//    ach_prendre_en_charge en J3) : deux signataires du même département
+//    qui cliquent ensemble ne peuvent pas produire deux signatures — celui
+//    qui arrive en second obtient rowCount=0 et se voit répondre false.
+function ach_viser(int $feb_id, array $user, bool $accepte, string $commentaire = ''): bool {
+    $uid = (int)$user['id'];
+    if (!$accepte && trim($commentaire) === '') {
+        throw new AchValidationException('Le motif de rejet est obligatoire.');
+    }
+
+    [$feb, $cur, $etape_label] = ach_feb_etape_a_viser($feb_id, $user);
+    $wf         = $feb['workflow_snapshot'];
+    $n1_user_id = $feb['n1_user_id'] ? (int)$feb['n1_user_id'] : null;
 
     $now = date('Y-m-d H:i:s');
     $nom = trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? ''));
-    $etape_label = $wf[$cur]['label'] ?? $wf[$cur]['role'];
 
     $signatures   = $feb['signatures'];
     $signatures[] = ['etape' => $cur, 'etape_label' => $etape_label, 'user_id' => $uid, 'nom' => $nom,
@@ -1655,6 +1722,97 @@ function ach_viser(int $feb_id, array $user, bool $accepte, string $commentaire 
     return true;
 }
 
+// ── Demande de modification par le signataire de l'étape courante : ni visa,
+//    ni rejet. Il choisit qui corrige :
+//    - 'acheteur'  : prix, fournisseur, proforma. Les visas déjà donnés sont
+//                    gardés ; ach_lancer_validation() décide s'ils valent
+//                    encore, d'après l'empreinte prise ici.
+//    - 'demandeur' : besoin, quantités. Le besoin change, donc le N+1 doit
+//                    le revoir, les offres sont à revoir et tout le circuit
+//                    est à refaire.
+//    L'historique porte la demande : aucune colonne propre.
+function ach_demander_modification(int $feb_id, array $user, string $destinataire, string $message): bool {
+    $uid     = (int)$user['id'];
+    $message = trim($message);
+    if (!in_array($destinataire, ['acheteur', 'demandeur'], true)) throw new AchValidationException('Choisissez qui doit corriger la FEB.');
+    if ($message === '') throw new AchValidationException('Expliquez la modification attendue.');
+
+    [$feb, $cur, $etape_label] = ach_feb_etape_a_viser($feb_id, $user);
+    $au_demandeur = $destinataire === 'demandeur';
+    if ($au_demandeur) {
+        if (db_fetch_value("SELECT id FROM commandes WHERE feb_id=? LIMIT 1", [$feb_id])) {
+            throw new AchValidationException("Une partie de cette FEB est déjà servie sur stock par une commande interne : le besoin ne peut plus être modifié.");
+        }
+        if (!db_fetch_value("SELECT id FROM users WHERE id=? AND actif=1", [(int)$feb['demandeur_id']])) {
+            throw new AchValidationException("Le compte du demandeur n'est plus actif : adressez la demande à l'acheteur.");
+        }
+    } elseif (!ach_acheteur_conserve($feb['acheteur_id'] ? (int)$feb['acheteur_id'] : null)) {
+        throw new AchValidationException("L'acheteur de cette FEB n'exerce plus : demandez à un administrateur de la réouvrir.");
+    }
+
+    $nom = trim(($user['prenom'] ?? '') . ' ' . ($user['nom'] ?? ''));
+    $historique   = $feb['historique'];
+    $historique[] = ['action' => 'modification_demandee', 'etape' => $etape_label, 'etape_index' => $cur, 'par' => $uid, 'nom' => $nom,
+        'destinataire' => $destinataire, 'empreinte' => ach_empreinte_achat($feb_id), 'commentaire' => $message, 'date' => date('Y-m-d H:i:s')];
+    $histJson = json_encode($historique, JSON_UNESCAPED_UNICODE);
+
+    $transaction_locale = !get_db()->inTransaction();
+    if ($transaction_locale) db_begin();
+    try {
+        // Même verrou que ach_viser() : le premier signataire l'emporte.
+        $stmt = db_query(
+            "UPDATE feb SET statut=?, etape_rejet=?, motif_rejet=?, historique=?
+              WHERE id=? AND etape_actuelle=? AND statut='en_validation'",
+            [$au_demandeur ? 'a_corriger_besoin' : 'a_corriger', $cur, $message, $histJson, $feb_id, $cur]
+        );
+        if ($stmt->rowCount() === 0) {
+            if ($transaction_locale) db_rollback();
+            return false;
+        }
+        if ($au_demandeur) {
+            db_query("UPDATE feb SET etape_actuelle=-1, signatures='[]', workflow_snapshot=NULL WHERE id=?", [$feb_id]);
+            // Une offre retenue l'a été pour l'ancien besoin : gardée, mais à
+            // retenir de nouveau, sinon elle passerait sur des lignes à 0 XOF.
+            db_query("UPDATE feb_offres SET retenue=0 WHERE feb_id=?", [$feb_id]);
+        }
+        audit_log($uid, 'UPDATE', 'achats', $feb_id, "Modification demandée à l'étape « $etape_label » ("
+            . ($au_demandeur ? 'au demandeur' : "à l'acheteur") . ") : $message");
+        if ($transaction_locale) db_commit();
+    } catch (Exception $e) {
+        if ($transaction_locale) db_rollback();
+        throw $e;
+    }
+
+    if ($au_demandeur) {
+        ach_notifier_demandeur_feb($feb_id, "FEB {$feb['numero']} à corriger, à la demande de « $etape_label » : $message");
+        if ($feb['acheteur_id']) ach_notifier_acheteur((int)$feb['acheteur_id'], 'FEB renvoyée au demandeur', "FEB {$feb['numero']} renvoyée au demandeur par « $etape_label » : $message");
+    } else {
+        ach_notifier_acheteur((int)$feb['acheteur_id'], 'FEB à corriger', "FEB {$feb['numero']} à corriger, à la demande de « $etape_label » : $message");
+    }
+    return true;
+}
+
+// ── Ce sur quoi les signataires se sont engagés : quantités, part achetée,
+//    fournisseur et montant de chaque ligne.
+function ach_empreinte_achat(int $feb_id): string {
+    $lignes = db_fetch_all(
+        "SELECT numero_ligne, quantite, arbitrage, fournisseur_id, montant_ttc FROM feb_lignes WHERE feb_id=? ORDER BY numero_ligne, id",
+        [$feb_id]
+    );
+    return md5(json_encode(array_map(fn($l) => [(int)$l['numero_ligne'], (int)$l['quantite'], (string)$l['arbitrage'],
+        (int)$l['fournisseur_id'], (int)$l['montant_ttc']], $lignes)));
+}
+
+// ── Demande de modification à laquelle il reste à répondre : la dernière,
+//    tant que la validation n'a pas été relancée depuis. $feb : décodée.
+function ach_modification_en_attente(array $feb): ?array {
+    foreach (array_reverse($feb['historique']) as $h) {
+        if (($h['action'] ?? '') === 'lancement_validation') return null;
+        if (($h['action'] ?? '') === 'modification_demandee') return $h;
+    }
+    return null;
+}
+
 function ach_notifier_demandeur_feb(int $feb_id, string $message): void {
     $demandeur_id = db_fetch_value("SELECT demandeur_id FROM feb WHERE id=?", [$feb_id]);
     if (!$demandeur_id) return;
@@ -1665,8 +1823,19 @@ function ach_notifier_demandeur_feb(int $feb_id, string $message): void {
 // ── Reprise d'une FEB rejetée par son acheteur — le rejet n'est pas une
 //    mort : retour en prise_en_charge, signatures effacées, circuit à
 //    recalculer (nouvel appel à ach_lancer_validation quand l'acheteur est prêt).
+//    Après une simple demande de modification, les visas sont gardés :
+//    ach_lancer_validation() dira s'ils valent encore.
 function ach_reprendre_feb_rejetee(int $feb_id, array $user): bool {
     $uid = (int)$user['id'];
+    $stmt = db_query(
+        "UPDATE feb SET statut='prise_en_charge', etape_actuelle=-1, etape_rejet=NULL, motif_rejet=NULL
+          WHERE id=? AND acheteur_id=? AND statut='a_corriger'",
+        [$feb_id, $uid]
+    );
+    if ($stmt->rowCount() > 0) {
+        audit_log($uid, 'UPDATE', 'achats', $feb_id, 'Correction commencée à la demande du signataire');
+        return true;
+    }
     $stmt = db_query(
         "UPDATE feb SET statut='prise_en_charge', etape_actuelle=-1, signatures='[]',
                 workflow_snapshot=NULL, etape_rejet=NULL, motif_rejet=NULL
@@ -1709,15 +1878,22 @@ function ach_admin_reouvrir_validation(int $feb_id, array $user): bool {
 //    $feb : décodée par ach_feb_decode().
 function ach_visas_precedents(array $feb): array {
     $hist = array_values($feb['historique']);
-    $dernier_lancement = -1;
-    foreach ($hist as $i => $h) if (($h['action'] ?? '') === 'lancement_validation') $dernier_lancement = $i;
+    // Un retour direct après correction n'annule aucun visa ; un besoin
+    // corrigé annule l'aval donné par le N+1 sur l'ancien.
+    $dernier_lancement = $dernier_besoin = -1;
+    foreach ($hist as $i => $h) {
+        if (($h['action'] ?? '') === 'lancement_validation' && empty($h['retour_direct'])) $dernier_lancement = $i;
+        if (($h['action'] ?? '') === 'besoin_corrige') $dernier_besoin = $i;
+    }
     $out = [];
     foreach ($hist as $i => $h) {
         $ancien = $i < $dernier_lancement;
         [$etape, $decision, $etat] = match ($h['action'] ?? '') {
-            'endosse_n1' => ['Supérieur hiérarchique', 'Endossée', 'ok'],
+            'endosse_n1' => ['Supérieur hiérarchique', $i < $dernier_besoin ? 'Endossée, besoin modifié depuis' : 'Endossée', $i < $dernier_besoin ? 'annule' : 'ok'],
             'rejete_n1'  => ['Supérieur hiérarchique', 'Refusée', 'refus'],
-            'lancement_validation' => ['Service Achats', $ancien ? 'Dossier présenté, circuit relancé depuis' : 'Dossier présenté', $ancien ? 'annule' : 'info'],
+            'besoin_corrige' => ['Demandeur', 'Besoin corrigé', 'info'],
+            'modification_demandee' => [$h['etape'] ?? 'Visa', 'Modification demandée ' . (($h['destinataire'] ?? '') === 'demandeur' ? 'au demandeur' : "à l'acheteur"), 'modif'],
+            'lancement_validation' => !empty($h['retour_direct']) ? ['Service Achats', 'Dossier corrigé', 'info'] : ['Service Achats', $ancien ? 'Dossier présenté, circuit relancé depuis' : 'Dossier présenté', $ancien ? 'annule' : 'info'],
             'valide'     => [$h['etape'] ?? 'Visa', $ancien ? 'Validée, circuit relancé depuis' : 'Validée', $ancien ? 'annule' : 'ok'],
             'rejete'     => [$h['etape'] ?? 'Visa', 'Rejetée', 'refus'],
             default      => [null, null, null],

@@ -62,9 +62,9 @@ $febs  = db_fetch_all(
      FROM feb f
      LEFT JOIN users u ON u.id = f.demandeur_id
      $whereSql
-     ORDER BY f.date_creation DESC
+     ORDER BY CASE WHEN f.statut = 'a_corriger_besoin' AND f.demandeur_id = ? THEN 0 ELSE 1 END, f.date_creation DESC
      LIMIT ? OFFSET ?",
-    [...$params, $perPage, ($page - 1) * $perPage]
+    [...$params, (int)$user['id'], $perPage, ($page - 1) * $perPage]
 );
 
 $qs = [];
@@ -140,7 +140,8 @@ include __DIR__ . '/../../templates/header.php';
       <?php foreach ($febs as $f):
         $s = ach_statuts_feb()[$f['statut']] ?? ['label' => $f['statut'], 'bg' => '#F1F5F9', 'color' => '#475569'];
         $u = ach_urgences()[(int)$f['urgence']] ?? 'Normale';
-        $resumable = $f['statut'] === 'brouillon';
+        $a_corriger = $f['statut'] === 'a_corriger_besoin' && (int)$f['demandeur_id'] === (int)$user['id'];
+        $resumable = $f['statut'] === 'brouillon' || $a_corriger;
       ?>
       <tr <?php if ($resumable): ?>class="ach-row-clic" onclick="location.href='feb_fiche.php?id=<?= $f['id'] ?>'"<?php endif; ?>>
         <td style="font-weight:700;color:var(--navy)"><?= h($f['numero'] ?: '— (brouillon)') ?></td>
@@ -154,6 +155,9 @@ include __DIR__ . '/../../templates/header.php';
         <td><?= fmt_number((float)$f['montant_total']) ?> XOF</td>
         <td><span class="ach-badge" style="background:<?= $s['bg'] ?>;color:<?= $s['color'] ?>"><?= h($s['label']) ?></span></td>
         <td onclick="event.stopPropagation()" style="white-space:nowrap">
+          <?php if ($a_corriger): ?>
+          <a href="feb_fiche.php?id=<?= $f['id'] ?>" class="btn btn-primary btn-sm">Corriger</a>
+          <?php endif; ?>
           <a href="feb_detail.php?id=<?= $f['id'] ?>" class="btn btn-secondary btn-sm" title="Détails" aria-label="Détails de la FEB <?= h($f['numero'] ?: $f['objet']) ?>">
             <i class="ph ph-eye" aria-hidden="true"></i> Détails
           </a>

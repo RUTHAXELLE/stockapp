@@ -89,7 +89,7 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
              LEFT JOIN users u ON u.id = f.demandeur_id
              LEFT JOIN sites s ON s.id = f.site_id
              LEFT JOIN users a ON a.id = f.acheteur_id
-             WHERE f.id=? AND f.statut IN ('soumise','prise_en_charge','en_validation','rejetee')",
+             WHERE f.id=? AND f.statut IN ('soumise','prise_en_charge','en_validation','rejetee','a_corriger')",
             [$feb_id]
         );
         if (!$feb) json_response(false, 'FEB introuvable.');
@@ -155,15 +155,15 @@ $mes_feb = db_fetch_all(
     array_merge([$uid], $params)
 );
 
-// Section 3 bis — les miennes, rejetées par un signataire : à reprendre et
-// corriger. Sans elle, la FEB disparaissait de l'écran au rejet et rien ne
+// Section 3 bis — les miennes, rejetées par un signataire ou renvoyées pour
+// modification : à reprendre et corriger. Sans elle, la FEB disparaissait de l'écran au rejet et rien ne
 // menait plus au bouton « Reprendre » de feb_traitement.php.
 $rejetees = db_fetch_all(
-    "$select_base, f.motif_rejet, f.etape_rejet, f.workflow_snapshot
+    "$select_base, f.statut, f.motif_rejet, f.etape_rejet, f.workflow_snapshot
      FROM feb f
      LEFT JOIN users u ON u.id = f.demandeur_id
      LEFT JOIN sites s ON s.id = f.site_id
-     WHERE f.statut='rejetee' AND f.acheteur_id = ? $whereSql
+     WHERE f.statut IN ('rejetee','a_corriger') AND f.acheteur_id = ? $whereSql
      ORDER BY f.urgence DESC, f.date_soumission ASC",
     array_merge([$uid], $params)
 );
@@ -220,7 +220,7 @@ $sites_list  = db_fetch_all("SELECT id, nom FROM sites WHERE actif=1 ORDER BY no
 $demandeurs  = db_fetch_all(
     "SELECT DISTINCT u.id, CONCAT(u.prenom,' ',u.nom) AS nom
      FROM feb f JOIN users u ON u.id = f.demandeur_id
-     WHERE f.statut IN ('soumise','prise_en_charge','rejetee') ORDER BY nom"
+     WHERE f.statut IN ('soumise','prise_en_charge','rejetee','a_corriger') ORDER BY nom"
 );
 $_ids_acheteurs = $is_admin ? users_fonction(FONCTION_ACHETEUR) : [];
 $acheteurs_possibles = $_ids_acheteurs ? db_fetch_all(
@@ -336,7 +336,7 @@ function ach_fa_render_section(string $titre, array $feb_list, string $mode, boo
             <th>Numéro</th><th>Objet</th><th>Demandeur</th><th>Site</th>
             <th>Urgence</th><th>Lignes</th><th>Ancienneté</th>
             <?php if ($mode === 'autres'): ?><th>Pris par</th><?php endif; ?>
-            <?php if ($mode === 'rejetees'): ?><th>Rejetée par</th><th>Motif</th><?php endif; ?>
+            <?php if ($mode === 'rejetees'): ?><th>Renvoyée par</th><th>Motif</th><?php endif; ?>
             <th>Actions</th>
           </tr></thead>
           <tbody>
@@ -353,7 +353,7 @@ function ach_fa_render_section(string $titre, array $feb_list, string $mode, boo
               <td><?= (int)$f['nb_lignes'] ?></td>
               <td><?= fmt_number((float)$f['anciennete_h'], 1) ?> h</td>
               <?php if ($mode === 'autres'): ?><td><?= h($f['acheteur_nom'] ?: '—') ?></td><?php endif; ?>
-              <?php if ($mode === 'rejetees'): ?><td><?= h($f['etape_rejet_lbl'] ?: '—') ?></td><td style="color:#991B1B"><?= h($f['motif_rejet'] ?: '—') ?></td><?php endif; ?>
+              <?php if ($mode === 'rejetees'): ?><td><?= h($f['etape_rejet_lbl'] ?: '—') ?><div style="font-size:12px;font-weight:700;color:<?= $f['statut'] === 'rejetee' ? '#991B1B' : '#9A3412' ?>"><?= $f['statut'] === 'rejetee' ? 'Rejet' : 'Modification demandée' ?></div></td><td><?= h($f['motif_rejet'] ?: '—') ?></td><?php endif; ?>
               <td class="ach-actions">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="faConsulter(<?= $f['id'] ?>)">Voir</button>
                 <?php if ($mode === 'a_prendre'): ?>
@@ -396,7 +396,7 @@ function ach_fa_render_zone(int $total_attente, ?string $plus_ancienne, float $a
       </div>
     </div>
     <?php
-    if ($rejetees) ach_fa_render_section('Rejetées, à corriger', $rejetees, 'rejetees', $is_admin);
+    if ($rejetees) ach_fa_render_section('À corriger', $rejetees, 'rejetees', $is_admin);
     ach_fa_render_section('À prendre en charge', $a_prendre, 'a_prendre', $is_admin);
     ach_fa_render_section('Prises en charge', $prises_autres, 'autres', $is_admin);
     ach_fa_render_section('Les miennes', $mes_feb, 'mine', $is_admin);

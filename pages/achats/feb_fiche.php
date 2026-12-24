@@ -16,10 +16,11 @@ require_permission('achats', 'can_create');
 $_SESSION['groupe_actif'] = 'ACHATS';
 
 // ── Charge un brouillon existant — un brouillon n'est vu que de son auteur,
-//    et seul un statut 'brouillon' reste éditable ici.
+//    et seul un statut 'brouillon' reste éditable ici, ou une FEB qu'un
+//    signataire lui a renvoyée pour corriger le besoin.
 function feb_charger_brouillon(int $feb_id, int $uid): ?array {
     $feb = db_fetch_one("SELECT * FROM feb WHERE id=?", [$feb_id]);
-    if (!$feb || (int)$feb['demandeur_id'] !== $uid || $feb['statut'] !== 'brouillon') return null;
+    if (!$feb || (int)$feb['demandeur_id'] !== $uid || !in_array($feb['statut'], ['brouillon', 'a_corriger_besoin'], true)) return null;
     return $feb;
 }
 
@@ -49,7 +50,7 @@ if (is_ajax() && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
             $res = ach_creer_feb($user, $feb_id, $entete, $lignes, $soumettre);
-            $msg = $soumettre ? "FEB {$res['numero']} soumise." : 'Brouillon enregistré.';
+            $msg = $soumettre ? "FEB {$res['numero']} soumise." : ($res['numero'] ? 'FEB enregistrée, pas encore soumise.' : 'Brouillon enregistré.');
             json_response(true, $msg, $res);
         } catch (AchValidationException $e) {
             json_response(false, $e->getMessage(), ['field' => $e->field]);
@@ -114,6 +115,8 @@ if ($feb_id) {
     $feb_pieces = db_fetch_all("SELECT * FROM feb_pieces_jointes WHERE feb_id=? ORDER BY deposee_le", [$feb_id]);
 }
 
+$modif = $feb && $feb['statut'] === 'a_corriger_besoin' ? ach_modification_en_attente(ach_feb_decode($feb)) : null;
+
 $page_title  = $feb ? 'Modifier la FEB' : 'Nouvelle FEB';
 $active_page = 'achats_feb_fiche';
 
@@ -177,6 +180,14 @@ include __DIR__ . '/../../templates/header.php';
   <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:20px;font-weight:900;color:var(--navy)"><?= $feb ? 'Modifier la FEB' : 'Nouvelle FEB' ?></div>
   <div style="font-size:13px;color:var(--muted);margin-top:2px">Fiche d'Expression de Besoin — <?= $feb ? h($feb['objet']) : 'brouillon' ?></div>
 </div>
+
+<?php if ($modif): ?>
+<div class="feb-hdr-card" style="background:#FFF7ED;border-color:#FDBA74">
+  <div style="font-size:12px;font-weight:700;color:#9A3412;margin-bottom:4px"><?= h($feb['numero']) ?> — modification demandée par <?= h($modif['nom']) ?> (<?= h($modif['etape']) ?>)</div>
+  <div style="font-size:14px;font-weight:700;color:var(--navy)"><?= h($modif['commentaire']) ?></div>
+  <div class="feb-hint" style="margin-top:6px">Corrigez le besoin puis soumettez de nouveau : la FEB garde son numéro et repasse par votre supérieur hiérarchique, s'il y en a un, avant de retourner aux Achats.</div>
+</div>
+<?php endif; ?>
 
 <div class="feb-hdr-card">
   <div class="feb-grid">
@@ -259,7 +270,7 @@ include __DIR__ . '/../../templates/header.php';
 
 <div class="feb-actions-bar">
   <a href="mes_feb.php" class="btn btn-secondary">Annuler</a>
-  <button type="button" class="btn btn-secondary" onclick="febSave(false)">Enregistrer le brouillon</button>
+  <button type="button" class="btn btn-secondary" onclick="febSave(false)"><?= $modif ? 'Enregistrer sans soumettre' : 'Enregistrer le brouillon' ?></button>
   <button type="button" class="btn btn-primary" onclick="febSave(true)">Soumettre</button>
 </div>
 
