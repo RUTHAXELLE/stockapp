@@ -378,7 +378,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && is_ajax()) {
 // ============================================================
 $lignes = db_fetch_all(
     "SELECT d.*,
-            e.numero_serie_interne, e.marque, e.modele, e.etat, e.categorie,
+            e.numero_serie_interne, e.numero_serie_origine, e.marque, e.modele, e.etat, e.categorie,
             n.libelle AS type_libelle,
             CONCAT(u.prenom,' ',u.nom) AS utilisateur_nom
      FROM inventaire_details_equipements d
@@ -417,7 +417,7 @@ $nomenclatures_eqt = $peut_declarer
     ? db_fetch_all("SELECT id, code, libelle, categorie FROM nomenclatures ORDER BY categorie, libelle")
     : [];
 $nb_saisis    = count(array_filter($lignes, fn($l)=>$l['trouve']!==null));
-$nb_manquants = count(array_filter($lignes, fn($l)=>(int)$l['trouve']===0));
+$nb_manquants = count(array_filter($lignes, fn($l)=>$l['trouve'] !== null && (int)$l['trouve']===0));
 $nb_non_saisi = count($lignes) - $nb_saisis;
 
 include __DIR__ . '/../templates/header.php';
@@ -566,6 +566,7 @@ include __DIR__ . '/../templates/header.php';
       <thead>
         <tr style="background:#0d1f35;color:white">
           <th style="padding:10px 14px;text-align:left">N° série interne</th>
+          <th style="padding:10px 14px;text-align:left">N° série fabricant</th>
           <th style="padding:10px 14px;text-align:left">Type</th>
           <th style="padding:10px 14px;text-align:left">Marque / Modèle</th>
           <th style="padding:10px 14px;text-align:left">Affecté à</th>
@@ -605,6 +606,8 @@ include __DIR__ . '/../templates/header.php';
           data-numero="<?= h($l['numero_serie_interne']) ?>"<?php if(!$is_coord): ?> data-connu="<?= $ecart_connu_avant ?>"<?php endif; ?>>
 
         <td style="padding:9px 14px;font-family:monospace;font-weight:700;color:var(--navy);font-size:13px"><?= h($l['numero_serie_interne']) ?></td>
+        <?php $nse = trim((string)$l['numero_serie_origine']); /* relevé sur l'appareil : c'est lui qui l'identifie formellement */ ?>
+        <td style="padding:9px 14px;font-size:13px"><?= $nse !== '' ? '<span style="font-family:monospace;font-weight:700;color:var(--navy)">' . h($nse) . '</span>' : '<span style="color:var(--muted)">Non renseigné</span>' ?></td>
         <td style="padding:9px 14px;font-size:12.5px"><?= h($l['type_libelle'] ?? '—') ?></td>
         <td style="padding:9px 14px;font-size:12.5px;color:var(--muted)"><?= h(trim(($l['marque']??'').' '.($l['modele']??'')) ?: '—') ?></td>
         <td style="padding:9px 14px;font-size:12.5px"><?= h($l['utilisateur_nom'] ?? '—') ?></td>

@@ -120,7 +120,7 @@ function inv_export_details(string $type, array $ids): array {
                     WHERE d.inventaire_id IN ($ph) ORDER BY d.type_pmma";
             break;
         default:
-            $sql = "SELECT d.*, e.numero_serie_interne AS article, n.libelle AS sous_type, e.marque, e.modele
+            $sql = "SELECT d.*, e.numero_serie_interne AS article, e.numero_serie_origine, n.libelle AS sous_type, e.marque, e.modele
                     FROM inventaire_details_equipements d
                     JOIN equipements e ON e.id = d.equipement_id
                     LEFT JOIN nomenclatures n ON n.id = e.nomenclature_id
@@ -258,12 +258,14 @@ if ($export === 'xlsx') {
         $rows = [];
         if ($t === 'equipements') {
             foreach ($invs as $inv) foreach ($inv['lignes'] as $l)
-                $rows[] = [$inv['site_nom'] ?? '—', fmt_date($inv['date_inventaire']), $statut_lbl($inv['statut']), $l['article'], $l['sous_type'] ?? '',
+                $rows[] = [$inv['site_nom'] ?? '—', fmt_date($inv['date_inventaire']), $statut_lbl($inv['statut']), $l['article'], (string)$l['numero_serie_origine'], $l['sous_type'] ?? '',
                            trim(($l['marque'] ?? '') . ' ' . ($l['modele'] ?? '')),
                            $l['trouve'] === null ? 'Non vérifié' : ((int)$l['trouve'] === 1 ? 'Trouvé' : 'Manquant'), $l['notes'] ?? ''];
             $ecrire($sh, "Inventaires équipements $periode_txt — $site_txt",
-                ['Site', 'Date', 'Statut', 'N° série interne', 'Type', 'Marque / Modèle', 'Constat', 'Notes'],
-                $rows, null, [24, 12, 11, 20, 22, 24, 13, 30]);
+                ['Site', 'Date', 'Statut', 'N° série interne', 'N° série fabricant', 'Type', 'Marque / Modèle', 'Constat', 'Notes'],
+                $rows, null, [24, 12, 11, 20, 24, 22, 24, 13, 30]);
+            // En texte : un n° tout en chiffres serait arrondi par Excel.
+            foreach ($rows as $i => $row) $sh->setCellValueExplicit([5, $i + 3], $row[4], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
             continue;
         }
         $tot = [0, 0, 0];
