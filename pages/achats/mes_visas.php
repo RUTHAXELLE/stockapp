@@ -429,7 +429,10 @@ include __DIR__ . '/../../templates/header.php';
 <!-- MODALE visa -->
 <div class="ach-modal-bg" id="visa-modal">
   <div class="ach-modal" role="dialog" aria-labelledby="visa-modal-title">
-    <h3 id="visa-modal-title">Visa — <span id="mv-numero"></span></h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px">
+      <h3 id="visa-modal-title" style="margin:0">Visa — <span id="mv-numero"></span></h3>
+      <a id="mv-pdf" href="#" target="_blank" class="btn btn-secondary btn-sm"><i class="ph ph-file-pdf" aria-hidden="true"></i> Voir la FEB en PDF</a>
+    </div>
     <input type="hidden" id="mv-feb-id" value="">
     <div class="visa-grid">
       <div><div class="visa-lbl">Demandeur</div><div class="visa-val" id="mv-demandeur"></div></div>
@@ -560,6 +563,7 @@ function mvOuvrir(febId) {
     const d = res.data;
     document.getElementById('mv-feb-id').value = febId;
     document.getElementById('mv-numero').textContent = d.feb.numero || '—';
+    document.getElementById('mv-pdf').href = 'feb_fiche_pdf.php?id=' + febId;
     document.getElementById('mv-demandeur').textContent = d.demandeur_nom;
     document.getElementById('mv-site').textContent = d.site_nom;
     document.getElementById('mv-departement').textContent = d.departement_nom;
